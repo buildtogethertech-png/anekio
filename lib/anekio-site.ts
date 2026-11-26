@@ -226,9 +226,11 @@ function seatRateMonthly(org: { monthlyPrice: number; studentCount: number | nul
   return org.monthlyPrice > 0 && seats > 0 ? org.monthlyPrice / (seats * months) : pricing.perStudentMonthly;
 }
 
-/** Seats a renewal is priced for: the students on the roll today, in slabs of 50. */
-async function renewalSeats(org: { id: string }) {
-  return seatSlab(await activeStudents(org.id));
+/** Seats a renewal is priced for: the seats the school bought, or more if more students are on the roll (slabs of 50 when none were bought). */
+async function renewalSeats(org: { id: string; studentCount: number | null }) {
+  const active = await activeStudents(org.id);
+  const paid = paidSeats(org);
+  return paid > 0 ? Math.max(paid, active) : seatSlab(active);
 }
 
 /**
@@ -1246,9 +1248,10 @@ export async function createSaasRazorpayOrder(input: EnquiryInput & { orgId?: un
                 followUpStatus: "RENEWAL_STARTED",
                 paymentStatus: known.paymentStatus === "PAID" ? "RENEWAL_DUE" : known.paymentStatus,
               }),
-          studentCount: students || known.studentCount,
-          monthlyPrice: quote.total,
-          plan: quote.plan?.name || pricing.planName,
+          // A paying school keeps its price and seats until the renewal is actually paid.
+          ...(known.paymentStatus === "PAID"
+            ? {}
+            : { studentCount: students || known.studentCount, monthlyPrice: quote.total, plan: quote.plan?.name || pricing.planName }),
         },
       })
     : await createSaasEnquiry({ ...input, studentCount: students });
@@ -1541,6 +1544,7 @@ export async function verifySaasRazorpayPayment(input: Record<string, unknown>) 
       // A renewal without a link buys another period of the school's current plan.
       validityMonths: linkPlan?.validityMonths || (await planPeriodMonths(orgId)),
       plan: linkPlan?.name || pricing.planName,
+      studentCount: ordered?.studentCount ?? undefined,
       actorEmail: "razorpay",
       paymentId: razorpayPaymentId,
     });

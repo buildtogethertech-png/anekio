@@ -276,7 +276,8 @@ export async function fulfillSeatUpgrade(input: { orgId: string; seats: number; 
   if (!org) throw new Error("Organisation not found.");
   const before = paidSeats(org);
   const seats = seatSlab(input.seats);
-  const rate = org.monthlyPrice > 0 && before > 0 ? org.monthlyPrice / (before * 12) : 0;
+  const months = await planPeriodMonths(org.id);
+  const rate = org.monthlyPrice > 0 && before > 0 ? org.monthlyPrice / (before * months) : 0;
   const invoice = await issuePaidInvoice(org.id, input.amount, org.plan, input.actorEmail, `${org.plan} · upgrade to ${seats} students (until ${org.renewalOn ? org.renewalOn.toISOString().slice(0, 10) : "plan end"})`);
   if (input.paymentId) await prisma.saasPayment.updateMany({ where: { paymentId: input.paymentId }, data: { invoiceId: invoice.id } });
   const current = await prisma.saasSubscription.findFirst({ where: { orgId: org.id, status: "ACTIVE" }, orderBy: { createdAt: "desc" } });
@@ -285,7 +286,7 @@ export async function fulfillSeatUpgrade(input: { orgId: string; seats: number; 
   }
   await prisma.saasOrg.update({
     where: { id: org.id },
-    data: { studentCount: seats, ...(rate ? { monthlyPrice: Math.round(rate * seats * 12) } : {}) },
+    data: { studentCount: seats, ...(rate ? { monthlyPrice: Math.round(rate * seats * months) } : {}) },
   });
   await logCrm(input.actorEmail, "SEATS_UPGRADED", { orgId: org.id, entityType: "SUBSCRIPTION", entityId: current?.id || org.id, detail: `${before || "?"} → ${seats} students · ₹${input.amount}` });
   return { seats, invoiceId: invoice.id };
@@ -328,6 +329,8 @@ export async function fulfillPaidSubscription(input: {
   invoiceId?: string;
   /** Plan validity in months (default 12). */
   validityMonths?: number;
+  /** Seats this payment bought (kept as the school's seats). */
+  studentCount?: number;
 }) {
   const org = await prisma.saasOrg.findUnique({ where: { id: input.orgId } });
   if (!org) throw new Error("Organisation not found.");
@@ -376,6 +379,7 @@ export async function fulfillPaidSubscription(input: {
       paymentStatus: "PAID",
       plan,
       monthlyPrice: input.amount,
+      ...(input.studentCount && input.studentCount > 0 ? { studentCount: input.studentCount } : {}),
       customerSince: org.customerSince || startedAt,
       subscriptionStart: org.subscriptionStart || startedAt,
       renewalOn: renewsAt,
