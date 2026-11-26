@@ -1,6 +1,7 @@
 import { prisma } from "./prisma";
 import { getSitePricing } from "./saas-pricing";
 import { paidSeats, seatSlab } from "./seats";
+import { cycleForMonths, monthsForCycle } from "./saas-quote";
 
 export const PIPELINE_STAGES = ["NEW", "CONTACTED", "DEMO", "QUALIFIED", "PROPOSAL", "PAYMENT", "WON"] as const;
 export type PipelineStage = (typeof PIPELINE_STAGES)[number];
@@ -308,6 +309,16 @@ export async function nextSubscriptionPeriod(orgId: string | null | undefined, n
   return { startedAt, renewsAt, extendsCurrent: Boolean(runningUntil), previousEnd: current?.renewsAt ?? null };
 }
 
+/** Months one paid period of the school's current plan covers (12 when it has no paid plan running). */
+export async function planPeriodMonths(orgId: string) {
+  const current = await prisma.saasSubscription.findFirst({
+    where: { orgId, status: "ACTIVE", paymentStatus: "PAID" },
+    orderBy: { renewsAt: "desc" },
+    select: { cycle: true },
+  });
+  return monthsForCycle(current?.cycle);
+}
+
 export async function fulfillPaidSubscription(input: {
   orgId: string;
   amount: number;
@@ -333,7 +344,7 @@ export async function fulfillPaidSubscription(input: {
       orgId: org.id,
       plan,
       amount: input.amount,
-      cycle: "YEAR",
+      cycle: cycleForMonths(input.validityMonths || 12),
       status: "ACTIVE",
       paymentStatus: "PAID",
       startedAt,

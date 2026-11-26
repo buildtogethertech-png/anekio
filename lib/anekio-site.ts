@@ -4,9 +4,9 @@ import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { normalizeMobile } from "./phone";
 import { roleIdBySlug } from "./roles";
-import { captureWebsiteLead, createDemo, createTrialSubscription, ensureOnboardingTasks, fulfillPaidSubscription, fulfillSeatUpgrade, startOnboarding } from "./saas-crm";
+import { captureWebsiteLead, createDemo, createTrialSubscription, ensureOnboardingTasks, fulfillPaidSubscription, fulfillSeatUpgrade, planPeriodMonths, startOnboarding } from "./saas-crm";
 import { getPaymentLink, getSitePricing, markCouponUsed, quoteForSchool } from "./saas-pricing";
-import { quotePrice } from "./saas-quote";
+import { quotePrice, validityLabel } from "./saas-quote";
 import { marketingBottom, marketingCss, marketingHead, marketingScript, marketingTop } from "./anekio-marketing";
 import { birthdayBanner } from "./birthday-banner";
 import { blogSitemapPaths } from "./anekio-blog";
@@ -50,7 +50,9 @@ export type SaasSubscriptionLock = {
   renewalOn: string;
   renewUrl: string;
   amount: number;
-  /** How the amount is worked out: seats × monthly rate × 12 (rate 0 = a fixed agreed price). */
+  /** Months the renewal buys (the school's plan period). */
+  months: number;
+  /** How the amount is worked out: seats × monthly rate × months (rate 0 = a fixed agreed price). */
   seats: number;
   rateMonthly: number;
   /** WhatsApp number for "Talk to us" (from the app update settings; "" = not set). */
@@ -80,6 +82,8 @@ export type SaasSubscriptionOverview = {
   renewUrl: string;
   /** Renewal price for this school (its locked price when one is set). */
   amount: number;
+  /** Months the renewal buys (the school's plan period). */
+  months: number;
   invoices: {
     id: string;
     number: string;
@@ -216,10 +220,10 @@ function subscriptionState(org: { subscriptionStatus: string; paymentStatus: str
   return org.subscriptionStatus.toUpperCase() === "ACTIVE" ? "ACTIVE" : "EXPIRED";
 }
 
-/** Per-student monthly rate this school pays: its locked yearly price spread over its paid seats, else the website rate. */
-function seatRateMonthly(org: { monthlyPrice: number; studentCount: number | null }, pricing: { perStudentMonthly: number }) {
+/** Per-student monthly rate this school pays: its locked price for one plan period spread over its paid seats, else the website rate. */
+function seatRateMonthly(org: { monthlyPrice: number; studentCount: number | null }, pricing: { perStudentMonthly: number }, months = 12) {
   const seats = paidSeats(org);
-  return org.monthlyPrice > 0 && seats > 0 ? org.monthlyPrice / (seats * 12) : pricing.perStudentMonthly;
+  return org.monthlyPrice > 0 && seats > 0 ? org.monthlyPrice / (seats * months) : pricing.perStudentMonthly;
 }
 
 /** Seats a renewal is priced for: the students on the roll today, in slabs of 50. */
@@ -235,9 +239,10 @@ async function renewalQuoteForOrg(org: { id: string; monthlyPrice: number; stude
   const seats = await renewalSeats(org);
   if (org.monthlyPrice > 0) {
     const pricing = await getSitePricing();
+    const months = await planPeriodMonths(org.id);
     const paid = paidSeats(org);
-    const yearly = paid > 0 ? Math.round(seatRateMonthly(org, pricing) * seats * 12) : org.monthlyPrice;
-    const quote = quotePrice(pricing, seats, { code: "", kind: "FIXED", value: yearly });
+    const total = paid > 0 ? Math.round(seatRateMonthly(org, pricing, months) * seats * months) : org.monthlyPrice;
+    const quote = quotePrice({ ...pricing, validityMonths: months }, seats, { code: "", kind: "FIXED", value: total });
     return { ...quote, linkError: "", plan: null, seats };
   }
   return { ...(await quoteForSchool({ students: seats })), seats };
@@ -1308,7 +1313,7 @@ export async function saasUpgradeQuote(orgIdRaw: unknown, toSeatsRaw?: unknown) 
   const wanted = intOrNull(toSeatsRaw);
   const to = seatSlab(wanted ?? Math.max(from + SEAT_STEP, seats.needed));
   if (to <= from) throw new Error(`Pick more than ${from} students.`);
-  const rateMonthly = seatRateMonthly(org, pricing);
+  const rateMonthly = seatRateMonthly(org, pricing, await planPeriodMonths(org.id));
   const quote = upgradeQuote({ rateMonthly, fromSeats: from, toSeats: to, endsOn: org.renewalOn as Date });
   return { org, active, from, to, ...quote };
 }
@@ -1533,7 +1538,8 @@ export async function verifySaasRazorpayPayment(input: Record<string, unknown>) 
     await fulfillPaidSubscription({
       orgId,
       amount,
-      validityMonths: linkPlan?.validityMonths || 12,
+      // A renewal without a link buys another period of the school's current plan.
+      validityMonths: linkPlan?.validityMonths || (await planPeriodMonths(orgId)),
       plan: linkPlan?.name || pricing.planName,
       actorEmail: "razorpay",
       paymentId: razorpayPaymentId,
@@ -1563,7 +1569,7 @@ export async function saasRenewalHtml(input: { orgId?: unknown; contact?: unknow
         ${
           org
             ? `<p class="lead" style="font-size:18px">School: ${escapeHtml(org.schoolName)}</p>
-              <div class="price">₹${formatInr(renewQuote?.total || pricing.minimumYearly)}<span class="price-unit"> / year</span></div>
+              <div class="price">₹${formatInr(renewQuote?.total || pricing.minimumYearly)}<span class="price-unit"> for ${validityLabel(renewQuote?.months || 12)}</span></div>
               <p class="muted">For ${renewQuote?.seats || 0} students (${await activeStudents(org.id)} on the roll, priced in groups of ${SEAT_STEP}).${
                 locked ? " The price agreed for your school." : ` ₹${pricing.perStudentMonthly} per student per month, minimum ₹${formatInr(pricing.minimumYearly)} a year.`
               }</p>
@@ -1604,8 +1610,9 @@ export async function subscriptionLockForUser(userId: string): Promise<SaasSubsc
     renewalOn: org.renewalOn ? org.renewalOn.toISOString() : "",
     renewUrl: renewalUrl(org.id),
     amount,
+    months: lockQuote.months,
     seats: lockQuote.seats,
-    rateMonthly: lockQuote.seats && !lockQuote.usedMinimum ? Math.round((amount / (lockQuote.seats * 12)) * 100) / 100 : 0,
+    rateMonthly: lockQuote.seats && !lockQuote.usedMinimum ? Math.round((amount / (lockQuote.seats * lockQuote.months)) * 100) / 100 : 0,
     supportPhone,
   };
 }
@@ -1637,6 +1644,7 @@ export async function subscriptionOverviewForUser(userId: string): Promise<SaasS
     upgradeUrl: canUpgrade(org, seats) ? upgradeUrl(org.id) : "",
     renewUrl: renewalUrl(org.id),
     amount: renewQuote.total || pricing.salePrice,
+    months: renewQuote.months,
     invoices: invoices.map((invoice) => ({
       id: invoice.id,
       number: invoice.number,

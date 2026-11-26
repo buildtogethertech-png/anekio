@@ -63,8 +63,9 @@ function SubscriptionLocked({ lock }: { lock: NonNullable<ReturnType<typeof useR
   const title = stopped ? "Your Anekio plan is paused" : lock.free ? "Your free trial has ended" : "Your Anekio plan has ended";
   const inr = (n: number) => `₹${new Intl.NumberFormat("en-IN").format(Math.round(n))}`;
   const start = new Date();
+  const months = lock.months || 12;
   const until = new Date(start);
-  until.setFullYear(until.getFullYear() + 1);
+  until.setMonth(until.getMonth() + months);
   const wa = String(lock.supportPhone || "").replace(/\D/g, "");
   const waDigits = wa.length === 10 ? `91${wa}` : wa;
 
@@ -102,10 +103,10 @@ function SubscriptionLocked({ lock }: { lock: NonNullable<ReturnType<typeof useR
       <View className="mt-5 w-full items-center rounded-2xl border border-ink-100 bg-ink-50/60 px-4 py-4">
         <Text className="text-3xl font-bold text-ink-900">
           {inr(lock.amount)}
-          <Text className="text-base font-medium text-ink-500"> / year</Text>
+          <Text className="text-base font-medium text-ink-500">{months === 12 ? " / year" : months === 1 ? " / month" : ` / ${months} months`}</Text>
         </Text>
         {lock.seats && lock.rateMonthly ? (
-          <Text className="mt-1 text-[13px] text-ink-600">{`${lock.seats} students × ₹${lock.rateMonthly} × 12 months`}</Text>
+          <Text className="mt-1 text-[13px] text-ink-600">{`${lock.seats} students × ₹${lock.rateMonthly} × ${months} ${months === 1 ? "month" : "months"}`}</Text>
         ) : lock.seats ? (
           <Text className="mt-1 text-[13px] text-ink-600">{`For ${lock.seats} students`}</Text>
         ) : null}
