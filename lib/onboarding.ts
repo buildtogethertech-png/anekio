@@ -15,7 +15,8 @@ import { parseWeekdays } from "./schedule";
 import { formatSubjectLabel } from "./subject-code";
 import { examPlanWeight, parseExamPlan } from "./exams";
 import { currentTenantOrg, runWithoutTenant } from "./tenant-context";
-import { admissionFormFields, parentAdmissionContact, staffOnboardingFormFields, type AdmissionFormField } from "./admission-form";
+import { admissionFormFields, parentAdmissionContact, staffOnboardingFormFields, studentAdmissionCustomValues, type AdmissionFormField } from "./admission-form";
+import { saveStudentAnswers } from "./custom-fields";
 import { configuredAdmissionFormJson, configuredFormJson } from "./admission-form-config";
 import { assignStudentRollNumber } from "./student-rolls";
 import { feePeriodAfter, OPENING_LINE_LABEL, openingInvoiceTitle } from "./fees";
@@ -314,6 +315,17 @@ function uniqueHeaders(headers: string[]) {
 function configuredImportValue(row: ImportRow, fields: AdmissionFormField[], id: string, ...fallbacks: string[]) {
   const field = fields.find((item) => item.id === id);
   return sheetCell(row, ...(field?.label ? [field.label] : []), ...fallbacks);
+}
+
+/**
+ * The admission form's own answers on a student row (gender, blood group, father's name …), checked like the office
+ * form checks them (dropdown options, numbers, dates). Required ones are checked by the row validation; blank cells
+ * are left out, so a re-import never clears an answer.
+ */
+export function studentImportAnswers(row: ImportRow, fields: AdmissionFormField[]) {
+  const own = visibleFields(fields).filter((field) => !field.builtin);
+  const raw = Object.fromEntries(own.map((field) => [field.id, configuredImportValue(row, fields, field.id)]));
+  return studentAdmissionCustomValues(fields.map((field) => ({ ...field, required: false })), raw);
 }
 
 async function configuredImportForms(): Promise<ConfiguredImportForms> {
@@ -1693,6 +1705,11 @@ async function validateRows(kind: ImportKind, rows: ImportRow[], coveragePeriod?
         errors.push(rowError(row, `${billingField.label} is required by the admission form (a month like 2026-04).`));
       }
       if (!roll.ok) errors.push(rowError(row, "roll number must be a whole number of 1 or more."));
+      try {
+        studentImportAnswers(row, forms!.admission);
+      } catch (error) {
+        errors.push(rowError(row, error instanceof Error ? error.message : "a value does not match the admission form."));
+      }
       if (studentId && !studentIds.has(studentId)) errors.push(rowError(row, "Anekio student ID was not found."));
       if (!studentId && admissionNo && admissionNos.has(admissionNo)) {
         // An admission number is a safe update key, so this row is valid.
@@ -1951,6 +1968,7 @@ async function applyStudents(
   let updated = 0;
   // Blank admission numbers continue the school's series after every number already in use (DB + this sheet).
   const numberer = await admissionNumberer(db, setup.orgId, rows.map((row) => sheetCell(row, "Admission number", "Admission no")));
+  const answerTypes = new Map(forms.admission.map((field) => [field.id, field.type as string]));
   for (const row of rows) {
     const klass = classFromImportRow(row, forms.admission)!;
     const existingClass = await db.class.findFirst({ where: { name: klass.name, section: klass.section } });
@@ -2050,6 +2068,9 @@ async function applyStudents(
       created += 1;
     }
     if (savedId) {
+      // Gender, blood group, address and the school's own fields, saved the same way as Add student.
+      const answers = studentImportAnswers(row, forms.admission);
+      if (Object.keys(answers).length) await saveStudentAnswers(db, savedId, { orgId: setup.orgId, answers, types: answerTypes });
       await db.studentInterest.deleteMany({ where: { studentId: savedId } });
       if (tags.length) await db.studentInterest.createMany({ data: tags.map((tag) => ({ studentId: savedId, tag })) });
     }
