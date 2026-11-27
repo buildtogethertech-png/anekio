@@ -17,6 +17,9 @@ export type AdmissionFormField = {
   maxFileSizeMb?: number;
 };
 
+/** Fields a school can add to a form on top of its built-in fields (the form builder enforces the same number). */
+export const MAX_CUSTOM_FIELDS = 40;
+
 const BUILTIN_IDS = ["rollNumber", "studentName", "dateOfBirth", "classWanted", "billingStartPeriod", "guardianName", "phone", "email", "message"] as const;
 /** Only the office form asks for date of birth; it is optional unless the school makes it required. */
 const STUDENT_FIXED_TYPES: Record<string, AdmissionFieldType> = {
@@ -149,8 +152,9 @@ function parseFormFields(
   }
   if (!Array.isArray(parsed)) return [];
   const used = new Set<string>();
+  let extra = 0;
   return parsed.filter((row): row is Record<string, unknown> => Boolean(row) && typeof row === "object")
-    .slice(0, builtinIds.length + 14)
+    .filter((row) => builtinIds.includes(String(row.id || "")) || ++extra <= MAX_CUSTOM_FIELDS)
     .map((row, index): AdmissionFormField | null => {
       const rawId = String(row.id || "");
       const builtin = builtinIds.includes(rawId);
@@ -366,7 +370,7 @@ export function admissionCustomValues(value: unknown): Record<string, string> {
     return Object.fromEntries(
       Object.entries(parsed as Record<string, unknown>)
         .filter(([key]) => key.startsWith("custom_"))
-        .slice(0, 14)
+        .slice(0, MAX_CUSTOM_FIELDS)
         .map(([key, entry]) => [key, String(entry || "").trim().slice(0, 1000)])
     );
   } catch {
