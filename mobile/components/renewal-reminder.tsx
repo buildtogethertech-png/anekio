@@ -13,6 +13,11 @@ function money(value: number) {
   return `₹${Math.round(value).toLocaleString("en-IN")}`;
 }
 
+function periodLabel(months?: number) {
+  const m = months || 12;
+  return m === 12 ? "year" : m === 1 ? "month" : `${m} months`;
+}
+
 function dateLabel(value: string) {
   return new Date(value).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 }
@@ -96,7 +101,7 @@ export function RenewalReminder() {
           {sub.amount > 0 ? (
             <View className="mt-4 items-center rounded-xl bg-ink-50 px-5 py-3">
               <Text className="text-[22px] font-bold text-ink-900">{money(sub.amount)}</Text>
-              <Text className="text-[12px] text-ink-500">per year · {sub.schoolName}</Text>
+              <Text className="text-[12px] text-ink-500">per {periodLabel(sub.months)} · {sub.schoolName}</Text>
             </View>
           ) : null}
           <Pressable accessibilityRole="button" onPress={renew} className="mt-5 w-full items-center rounded-xl bg-[#1F45C7] py-3 active:opacity-80">
@@ -140,7 +145,7 @@ export function RenewalBanner() {
       <Ionicons name={ended ? "alert-circle" : "time-outline"} size={17} color="#fff" />
       <Text className="min-w-0 flex-1 text-[13px] font-semibold text-white" numberOfLines={2}>
         {text}
-        {sub.amount > 0 ? ` · ${money(sub.amount)}/year` : ""}
+        {sub.amount > 0 ? ` · ${money(sub.amount)}/${periodLabel(sub.months)}` : ""}
       </Text>
       <View className="rounded-full bg-white px-3 py-1">
         <Text className={`text-[12px] font-bold ${urgent ? "text-red-700" : "text-amber-800"}`}>Renew now</Text>

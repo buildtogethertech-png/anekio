@@ -1425,10 +1425,10 @@ export function saasCheckoutHtml(
     : [
     q.coupon && q.baseYearly === q.total && !q.discount && q.rate === q.standardRate
       ? `${q.students} students · agreed price for your school`
-      : `${q.students} students × ₹${q.rate} × 12 months${q.usedMinimum ? ` (minimum ₹${formatInr(q.minimumYearly)} a year applies)` : ""}`,
+      : `${q.students} students × ₹${q.rate} × ${validityLabel(q.months)}${q.usedMinimum ? ` (minimum ₹${formatInr(q.minimumYearly)} applies)` : ""}`,
     q.coupon && q.discount ? `Agreed discount for your school: −₹${formatInr(q.discount)}` : "",
   ].filter(Boolean);
-  const unit = up ? ` for ${up.daysLeft} days` : " / year";
+  const unit = up ? ` for ${up.daysLeft} days` : ` for ${validityLabel(q.months)}`;
   return shell(
     "Complete payment | Anekio",
     "Complete your Anekio payment securely.",
@@ -1574,7 +1574,7 @@ export async function saasRenewalHtml(input: { orgId?: unknown; contact?: unknow
           org
             ? `<p class="lead" style="font-size:18px">School: ${escapeHtml(org.schoolName)}</p>
               <div class="price">₹${formatInr(renewQuote?.total || pricing.minimumYearly)}<span class="price-unit"> for ${validityLabel(renewQuote?.months || 12)}</span></div>
-              <p class="muted">For ${renewQuote?.seats || 0} students (${await activeStudents(org.id)} on the roll, priced in groups of ${SEAT_STEP}).${
+              <p class="muted">For ${renewQuote?.seats || 0} students (${await activeStudents(org.id)} on the roll${locked ? "" : `, priced in groups of ${SEAT_STEP}`}).${
                 locked ? " The price agreed for your school." : ` ₹${pricing.perStudentMonthly} per student per month, minimum ₹${formatInr(pricing.minimumYearly)} a year.`
               }</p>
               <form class="form" method="post" action="/api/saas/payment/order">
