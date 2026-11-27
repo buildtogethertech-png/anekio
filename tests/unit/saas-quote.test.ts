@@ -4,6 +4,13 @@ import { couponProblem, cycleForMonths, monthsForCycle, normaliseCouponCode, quo
 const P = { perStudentMonthly: 5, minimumYearly: 12000 };
 
 describe("quotePrice", () => {
+  it("takes a special rate in paise and keeps the total in whole rupees", () => {
+    const q = quotePrice({ perStudentMonthly: 15, minimumYearly: 0 }, 140, { code: "X", kind: "RATE", value: 3.5 } as any);
+    expect(q.rate).toBe(3.5);
+    expect(q.total).toBe(5880);
+    expect(quotePrice({ perStudentMonthly: 15, minimumYearly: 0 }, 7, { code: "X", kind: "RATE", value: 3.33 } as any).total).toBe(280);
+  });
+
   it("uses the minimum for small schools", () => {
     const q = quotePrice(P, 100);
     expect(q.total).toBe(12000);

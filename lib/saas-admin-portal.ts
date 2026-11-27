@@ -667,7 +667,7 @@ export async function adminPortalHtml(input: {
             <div class="field"><label>Plan</label><select name="planId" id="pl-plan" required>${planOptions}</select><span class="muted small">Add or change plans in <a href="${baseUrl(input.basePath, { view: "pricing" })}">Billing → Pricing</a>.</span></div>
             <div class="field"><label>Students</label><input name="students" type="number" min="1" placeholder="e.g. 600"><span class="muted small">Fills in for renewals. Leave empty on a new-school link and the school enters it.</span></div>
             <div class="field"><label>Discount</label><select name="kind" id="pl-kind"><option value="NONE">No discount — plan price</option><option value="RATE">Special ₹ per student per month</option><option value="PERCENT">% off</option><option value="AMOUNT">₹ off</option><option value="FIXED">Fixed total price</option></select></div>
-            <div class="field" id="pl-value-field"><label id="pl-value-label">Value</label><input name="value" id="pl-value" type="number" min="1" placeholder="2"><span class="muted small" id="pl-value-hint"></span></div>
+            <div class="field" id="pl-value-field"><label id="pl-value-label">Value</label><input name="value" id="pl-value" type="number" min="0.01" step="0.01" placeholder="2"><span class="muted small" id="pl-value-hint"></span></div>
             <div class="field"><label>Can be paid</label><select name="maxUses"><option value="1">Once</option><option value="0">Any number of times</option></select></div>
             <div class="field"><label>Internal note (optional)</label><input name="note" maxlength="200" placeholder="Agreed on call with principal, 1 Nov"></div>
           </div>

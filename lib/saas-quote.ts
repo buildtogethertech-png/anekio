@@ -79,7 +79,7 @@ export function quotePrice(
 
   const rate = coupon?.kind === "RATE" ? Math.max(0, coupon.value) : standardRate;
   const minimumYearly = coupon && coupon.minimumYearly != null && coupon.minimumYearly >= 0 ? coupon.minimumYearly : standardMin;
-  const perStudent = students * rate * months;
+  const perStudent = Math.round(students * rate * months);
   const baseYearly = coupon?.kind === "FIXED" ? Math.max(0, coupon.value) : Math.max(minimumYearly, perStudent);
   let discount = 0;
   if (coupon?.kind === "PERCENT") discount = Math.round((baseYearly * Math.min(100, Math.max(0, coupon.value))) / 100);
