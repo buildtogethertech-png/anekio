@@ -52,6 +52,20 @@ export function validityLabel(months: number) {
   return m === 1 ? "1 month" : `${m} months`;
 }
 
+/** Subscription `cycle` for a plan period: "MONTH", "YEAR" or e.g. "3 MONTHS". */
+export function cycleForMonths(months: number) {
+  const m = Math.min(60, Math.max(1, Math.round(months || 12)));
+  return m === 12 ? "YEAR" : m === 1 ? "MONTH" : `${m} MONTHS`;
+}
+
+/** Months in a subscription `cycle` (12 for "YEAR" and anything unknown). */
+export function monthsForCycle(cycle: string | null | undefined) {
+  const c = String(cycle || "").trim().toUpperCase();
+  if (c === "MONTH") return 1;
+  const m = /^(\d+) MONTHS$/.exec(c);
+  return m ? Math.min(60, Math.max(1, Number(m[1]))) : 12;
+}
+
 export function quotePrice(
   pricing: { perStudentMonthly: number; minimumYearly: number; validityMonths?: number },
   studentsIn: number,
@@ -65,7 +79,7 @@ export function quotePrice(
 
   const rate = coupon?.kind === "RATE" ? Math.max(0, coupon.value) : standardRate;
   const minimumYearly = coupon && coupon.minimumYearly != null && coupon.minimumYearly >= 0 ? coupon.minimumYearly : standardMin;
-  const perStudent = students * rate * months;
+  const perStudent = Math.round(students * rate * months);
   const baseYearly = coupon?.kind === "FIXED" ? Math.max(0, coupon.value) : Math.max(minimumYearly, perStudent);
   let discount = 0;
   if (coupon?.kind === "PERCENT") discount = Math.round((baseYearly * Math.min(100, Math.max(0, coupon.value))) / 100);

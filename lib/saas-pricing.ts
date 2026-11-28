@@ -230,7 +230,7 @@ export async function createPaymentLink(input: Record<string, unknown>, actorEma
   const trial = plan.trialDays > 0;
   if (trial) input = { ...input, kind: "NONE", value: 0, purpose: "NEW" }; // a free trial always creates a new school
   const kind = ["NONE", "RATE", "FIXED", "PERCENT", "AMOUNT"].includes(String(input.kind)) ? String(input.kind) : "NONE";
-  const value = kind === "NONE" ? 0 : Math.round(Number(input.value));
+  const value = kind === "NONE" ? 0 : kind === "RATE" ? Math.round(Number(input.value) * 100) / 100 : Math.round(Number(input.value));
   if (kind !== "NONE" && (!Number.isFinite(value) || value <= 0)) throw new Error("Enter the discount value.");
   if (kind === "PERCENT" && value > 100) throw new Error("Percent off cannot be more than 100.");
   // The plan carries the minimum and the validity; the link never expires on its own (switch it off instead).

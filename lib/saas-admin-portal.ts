@@ -5,7 +5,7 @@ import { getSaasEmailSettings, listSaasEmailDeliveryLogs, renderSaasEmailTemplat
 import { getSitePricing, listCoupons, listPlans } from "./saas-pricing";
 import { RENEWAL_GRACE_DAYS } from "./anekio-site";
 import { activeStudents, onFreeTrial, paidSeats, SEAT_STEP, seatSlab } from "./seats";
-import { couponLabel, couponProblem, quotePrice, validityLabel } from "./saas-quote";
+import { couponLabel, couponProblem, monthsForCycle, quotePrice, validityLabel } from "./saas-quote";
 import { getAppVersionRules } from "./app-version";
 import { usageSummary } from "./usage";
 import QRCode from "qrcode";
@@ -488,7 +488,7 @@ export async function adminPortalHtml(input: {
       const currentSub = org.subscriptions.find((s) => ["ACTIVE", "TRIAL"].includes(s.status)) || org.subscriptions[0];
       const tasks = org.onboardingTasks;
       const pct = tasks.length ? Math.round((tasks.filter((t) => t.done).length / tasks.length) * 100) : 0;
-      const header = `<section class="detail-head"><div><div class="muted small">${isLead ? "LEAD" : "ORGANISATION"} · Customer since ${dateLabel(org.customerSince || org.createdAt)}</div><h1>${escapeHtml(org.schoolName)}</h1><div class="actions">${badge(isLead ? "LEAD" : org.subscriptionStatus)} ${badge(org.pipelineStage)}</div></div><div class="detail-stats"><div><span>Plan</span><strong>${escapeHtml(org.plan || "—")}</strong></div><div><span>Price</span><strong>${org.monthlyPrice ? `${money(org.monthlyPrice)} / year · locked` : "Website price"}</strong></div><div><span>Manager</span><strong>${escapeHtml(org.assignedOwner || "Unassigned")}</strong></div></div><div class="actions"><a class="btn" href="${baseUrl(input.basePath, { view: "edit-org", id: org.id })}">Edit</a>${isLead ? `<form method="post" action="${input.basePath}/crm/${org.id}/stage">${csrfField(input.session)}<input type="hidden" name="stage" value="PAYMENT"><button class="btn">Convert to payment</button></form>` : `<a class="btn primary" href="${baseUrl(input.basePath, { view: "new-invoice", id: org.id })}">Create invoice</a>`}</div></section>${orgTabs(input.basePath, org.id, tab, isLead)}`;
+      const header = `<section class="detail-head"><div><div class="muted small">${isLead ? "LEAD" : "ORGANISATION"} · Customer since ${dateLabel(org.customerSince || org.createdAt)}</div><h1>${escapeHtml(org.schoolName)}</h1><div class="actions">${badge(isLead ? "LEAD" : org.subscriptionStatus)} ${badge(org.pipelineStage)}</div></div><div class="detail-stats"><div><span>Plan</span><strong>${escapeHtml(org.plan || "—")}</strong></div><div><span>Price</span><strong>${org.monthlyPrice ? `${money(org.monthlyPrice)} / ${validityLabel(monthsForCycle(currentSub?.cycle)).replace(/^1 /, "")} · locked` : "Website price"}</strong></div><div><span>Manager</span><strong>${escapeHtml(org.assignedOwner || "Unassigned")}</strong></div></div><div class="actions"><a class="btn" href="${baseUrl(input.basePath, { view: "edit-org", id: org.id })}">Edit</a>${isLead ? `<form method="post" action="${input.basePath}/crm/${org.id}/stage">${csrfField(input.session)}<input type="hidden" name="stage" value="PAYMENT"><button class="btn">Convert to payment</button></form>` : `<a class="btn primary" href="${baseUrl(input.basePath, { view: "new-invoice", id: org.id })}">Create invoice</a>`}</div></section>${orgTabs(input.basePath, org.id, tab, isLead)}`;
       let panel = "";
       if (tab === "users" && !isLead) {
         panel = await supportUsersPanel({ basePath: input.basePath, session: input.session, orgId: org.id, userQ: input.userQ || "", result: input.supportCode });
@@ -667,7 +667,7 @@ export async function adminPortalHtml(input: {
             <div class="field"><label>Plan</label><select name="planId" id="pl-plan" required>${planOptions}</select><span class="muted small">Add or change plans in <a href="${baseUrl(input.basePath, { view: "pricing" })}">Billing → Pricing</a>.</span></div>
             <div class="field"><label>Students</label><input name="students" type="number" min="1" placeholder="e.g. 600"><span class="muted small">Fills in for renewals. Leave empty on a new-school link and the school enters it.</span></div>
             <div class="field"><label>Discount</label><select name="kind" id="pl-kind"><option value="NONE">No discount — plan price</option><option value="RATE">Special ₹ per student per month</option><option value="PERCENT">% off</option><option value="AMOUNT">₹ off</option><option value="FIXED">Fixed total price</option></select></div>
-            <div class="field" id="pl-value-field"><label id="pl-value-label">Value</label><input name="value" id="pl-value" type="number" min="1" placeholder="2"><span class="muted small" id="pl-value-hint"></span></div>
+            <div class="field" id="pl-value-field"><label id="pl-value-label">Value</label><input name="value" id="pl-value" type="number" min="0.01" step="0.01" placeholder="2"><span class="muted small" id="pl-value-hint"></span></div>
             <div class="field"><label>Can be paid</label><select name="maxUses"><option value="1">Once</option><option value="0">Any number of times</option></select></div>
             <div class="field"><label>Internal note (optional)</label><input name="note" maxlength="200" placeholder="Agreed on call with principal, 1 Nov"></div>
           </div>

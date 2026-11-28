@@ -1,9 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { couponProblem, normaliseCouponCode, quotePrice } from "../../lib/saas-quote";
+import { couponProblem, cycleForMonths, monthsForCycle, normaliseCouponCode, quotePrice } from "../../lib/saas-quote";
 
 const P = { perStudentMonthly: 5, minimumYearly: 12000 };
 
 describe("quotePrice", () => {
+  it("takes a special rate in paise and keeps the total in whole rupees", () => {
+    const q = quotePrice({ perStudentMonthly: 15, minimumYearly: 0 }, 140, { code: "X", kind: "RATE", value: 3.5 } as any);
+    expect(q.rate).toBe(3.5);
+    expect(q.total).toBe(5880);
+    expect(quotePrice({ perStudentMonthly: 15, minimumYearly: 0 }, 7, { code: "X", kind: "RATE", value: 3.33 } as any).total).toBe(280);
+  });
+
   it("uses the minimum for small schools", () => {
     const q = quotePrice(P, 100);
     expect(q.total).toBe(12000);
@@ -53,4 +60,23 @@ describe("couponProblem", () => {
     expect(couponProblem({ ...ok, maxUses: 3, usedCount: 3 })).toMatch(/fully used/);
   });
   it("normalises codes", () => expect(normaliseCouponCode(" pilot-20 !")).toBe("PILOT-20"));
+});
+
+describe("plan cycle", () => {
+  it("round-trips the plan period", () => {
+    for (const m of [1, 3, 6, 12, 24]) expect(monthsForCycle(cycleForMonths(m))).toBe(m);
+    expect(cycleForMonths(1)).toBe("MONTH");
+    expect(cycleForMonths(12)).toBe("YEAR");
+    expect(cycleForMonths(3)).toBe("3 MONTHS");
+  });
+  it("treats old and unknown cycles as a year", () => {
+    expect(monthsForCycle("YEAR")).toBe(12);
+    expect(monthsForCycle("TRIAL")).toBe(12);
+    expect(monthsForCycle(null)).toBe(12);
+  });
+  it("prices a locked monthly renewal for one month", () => {
+    const q = quotePrice({ ...P, validityMonths: 1 }, 300, { code: "", kind: "FIXED", value: Math.round((1400 / (300 * 1)) * 300 * 1) });
+    expect(q.total).toBe(1400);
+    expect(q.months).toBe(1);
+  });
 });

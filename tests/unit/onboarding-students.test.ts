@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { admissionFormFields, staffOnboardingFormFields } from "../../lib/admission-form";
-import { parseBillingMonth, parseRollNumber, planStudentRolls, sheetColumnSummary, staffImportHeaders, studentImportColumnGuide, studentImportHeaders, studentTemplateRow } from "../../lib/onboarding";
+import { parseBillingMonth, parseRollNumber, planStudentRolls, sheetColumnSummary, staffImportHeaders, studentImportColumnGuide, studentImportAnswers, studentImportHeaders, studentTemplateRow } from "../../lib/onboarding";
 
 describe("onboarding student roll number", () => {
   const fields = admissionFormFields(null);
@@ -146,5 +146,27 @@ describe("staff onboarding excel", () => {
     expect(sheetColumnSummary(headers)).toBe(
       "Staff name *, Mobile number *, Email, Role *, Class teacher of, Joining date"
     );
+  });
+});
+
+describe("student import answers", () => {
+  const fields = admissionFormFields([
+    { id: "studentName", label: "Student name", type: "text", required: true, visible: true, builtin: true },
+    { id: "gender", label: "Gender", type: "select", required: true, visible: true, options: ["Male", "Female"] },
+    { id: "bloodGroup", label: "Blood group", type: "select", visible: true, options: ["B+", "O+"] },
+    { id: "custom_father_name", label: "Father's name", type: "text", visible: true },
+  ]);
+  const row = (cells: Record<string, string>) => ({ _row: "Students!2", ...Object.fromEntries(Object.entries(cells).map(([k, v]) => [k.toLowerCase().replace(/[^a-z0-9]+/g, ""), v])) });
+
+  it("reads the admission form's own columns from a row, by label", () => {
+    expect(studentImportAnswers(row({ "Student name *": "Deepjyoti", Gender: "Female", "Blood group": "B+", "Father's name": "Vikash" }), fields)).toEqual({
+      gender: "Female",
+      bloodGroup: "B+",
+      custom_father_name: "Vikash",
+    });
+  });
+  it("leaves blank cells out and rejects a value that is not a dropdown option", () => {
+    expect(studentImportAnswers(row({ Gender: "Male" }), fields)).toEqual({ gender: "Male" });
+    expect(() => studentImportAnswers(row({ "Blood group": "Z+" }), fields)).toThrow(/Blood group/);
   });
 });

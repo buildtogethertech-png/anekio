@@ -1840,7 +1840,7 @@ model SaasCoupon {
   code          String    @unique
   /// PERCENT (% off) | AMOUNT (₹ off per year) | RATE (₹ per student per month) | FIXED (₹ per year, any student count)
   kind          String    @default("PERCENT")
-  value         Int
+  value         Float
   /// Optional yearly minimum for this coupon; empty = the standard minimum.
   minimumYearly Int?
   /// 0 = unlimited.

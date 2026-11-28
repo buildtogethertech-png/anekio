@@ -18,6 +18,11 @@ function money(value: number) {
   return `₹${Math.round(value).toLocaleString("en-IN")}`;
 }
 
+function periodLabel(months?: number) {
+  const m = months || 12;
+  return m === 12 ? "year" : m === 1 ? "month" : `${m} months`;
+}
+
 function toneFor(status: string): "ink" | "leaf" | "warn" | "danger" | "clay" {
   const normalized = status.toUpperCase();
   if (["ACTIVE", "PAID", "ISSUED"].includes(normalized)) return "leaf";
@@ -130,7 +135,7 @@ export function SubscriptionBoard() {
               </View>
               <Text className="mt-2 text-sm font-semibold text-ink-700">{summary.line}</Text>
               {subscription.amount > 0 ? (
-                <Text className="mt-1 text-sm text-ink-700">Renewal price: {money(subscription.amount)} / year</Text>
+                <Text className="mt-1 text-sm text-ink-700">Renewal price: {money(subscription.amount)} / {periodLabel(subscription.months)}</Text>
               ) : null}
             </View>
             <Button onPress={() => void Linking.openURL(resolveUrl(subscription.renewUrl))}>Renew</Button>

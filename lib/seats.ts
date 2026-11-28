@@ -1,6 +1,6 @@
 /**
- * Student seats on an Anekio plan. A school pays for students in slabs of 50 (50, 100, 150 …).
- * SaasOrg.studentCount holds the seats paid for (rounded up to a slab); 0/empty = not set, no limit.
+ * Student seats on an Anekio plan. Website and self-serve prices use slabs of 50 (50, 100, 150 …).
+ * SaasOrg.studentCount holds the exact seats paid for (a payment link can sell e.g. 280); 0/empty = not set, no limit.
  * Free trials have no limit. A paid school cannot add students beyond its seats until it upgrades;
  * students already on the roll keep working.
  */
@@ -19,9 +19,9 @@ export function onFreeTrial(org: { subscriptionStatus: string; paymentStatus: st
   return org.subscriptionStatus.toUpperCase() === "TRIAL" || org.paymentStatus.toUpperCase() === "TRIAL";
 }
 
-/** Seats paid for (0 = not set, so no limit). */
+/** Seats paid for, exactly as sold (0 = not set, so no limit). */
 export function paidSeats(org: { studentCount: number | null }) {
-  return org.studentCount && org.studentCount > 0 ? seatSlab(org.studentCount) : 0;
+  return org.studentCount && org.studentCount > 0 ? Math.floor(org.studentCount) : 0;
 }
 
 /** Students on the roll today (students who left are not counted). */

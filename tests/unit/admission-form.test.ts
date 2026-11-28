@@ -6,6 +6,8 @@ import {
   applySchoolClassOptions,
   effectiveAdmissionFormJson,
   LOCKED_STUDENT_ADMISSION_FIELD_IDS,
+  MAX_CUSTOM_FIELDS,
+  admissionCustomValues,
   parentAdmissionContact,
   staffOnboardingFormFields,
   websiteFormFields,
@@ -190,5 +192,18 @@ describe("admission form configuration", () => {
     expect(mixed[0]).toMatchObject({ id: "staffName", label: "Staff name", required: true, visible: true });
     expect(mixed.map((field) => field.id)).toContain("custom_new");
     expect(mixed.at(-1)).toMatchObject({ id: "custom_new", label: "New field" });
+  });
+});
+
+describe("custom field limit", () => {
+  it("keeps up to MAX_CUSTOM_FIELDS extra fields on a form", () => {
+    const extra = Array.from({ length: MAX_CUSTOM_FIELDS + 5 }, (_, i) => ({ id: `custom_f${i}`, label: `Field ${i}`, type: "text", visible: true }));
+    const custom = admissionFormFields(extra).filter((field) => !field.builtin);
+    expect(MAX_CUSTOM_FIELDS).toBe(40);
+    expect(custom).toHaveLength(MAX_CUSTOM_FIELDS);
+  });
+  it("keeps the answers for every extra field", () => {
+    const values = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`custom_f${i}`, `v${i}`]));
+    expect(Object.keys(admissionCustomValues(values))).toHaveLength(30);
   });
 });

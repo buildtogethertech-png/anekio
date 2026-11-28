@@ -192,6 +192,7 @@ export type RecordPayload = {
     renewalOn: string;
     renewUrl: string;
     amount: number;
+    months?: number;
     seats?: number;
     rateMonthly?: number;
     supportPhone?: string;
@@ -214,6 +215,7 @@ export type RecordPayload = {
     upgradeUrl?: string;
     renewUrl: string;
     amount: number;
+    months?: number;
     invoices: {
       id: string;
       number: string;
