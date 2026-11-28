@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { logHealthCall } from "./saas-health";
 import { prisma } from "./prisma";
 import {
   addOrgNote,
@@ -315,6 +316,7 @@ export async function runAdminCrmAction(kind: string, id: string, input: Unknown
     return createFollowUp({ orgId: id, dueOn, title: text(input.title, "Follow up"), nextAction: text(input.nextAction, text(input.title)), actorEmail });
   }
   if (kind === "followup-done") return completeFollowUp(id, actorEmail);
+  if (kind === "health-call") return logHealthCall(id, input, actorEmail);
   if (kind === "onboarding-start") return startOnboarding(id, actorEmail);
   if (kind === "onboarding-toggle") return toggleOnboardingTask(id, text(input.key) || text(input.taskKey), actorEmail);
   if (kind === "plan") return changeSubscriptionPlan(id, text(input.plan, "Launch"), integer(input.amount), actorEmail, optionalDate(input.endsOn));

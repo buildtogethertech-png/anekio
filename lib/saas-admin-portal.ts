@@ -7,7 +7,8 @@ import { RENEWAL_GRACE_DAYS } from "./anekio-site";
 import { activeStudents, onFreeTrial, paidSeats, SEAT_STEP, seatSlab } from "./seats";
 import { couponLabel, couponProblem, monthsForCycle, quotePrice, validityLabel } from "./saas-quote";
 import { getAppVersionRules } from "./app-version";
-import { usageSummary } from "./usage";
+import { istDay, usageSummary } from "./usage";
+import { CALL_OUTCOMES, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type SchoolHealth } from "./saas-health";
 import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
 function escapeHtml(value: unknown) {
@@ -98,6 +99,7 @@ function icon(name: string) {
     "payment-links": "🔗",
     onboarding: "🚀",
     followups: "🔔",
+    health: "❤",
     support: "🎫",
     "app-version": "📱",
     usage: "📈",
@@ -112,15 +114,15 @@ function adminDocument(input: { title: string; basePath: string; session: SaasAd
     { label: "CRM", items: [["leads", "Leads"], ["demos", "Demos"], ["deals", "Deals"]] },
     { label: "Customers", items: [["organisations", "Organisations"], ["subscriptions", "Subscriptions"]] },
     { label: "Billing", items: [["invoices", "Invoices"], ["payments", "Payments"], ["pricing", "Pricing"], ["payment-links", "Payment links"]] },
-    { label: "Operations", items: [["onboarding", "Onboarding"], ["followups", "Follow-ups"], ["usage", "Usage"], ["support", "Support"], ["app-version", "App version"]] },
+    { label: "Operations", items: [["health", "Health"], ["onboarding", "Onboarding"], ["followups", "Follow-ups"], ["usage", "Usage"], ["support", "Support"], ["app-version", "App version"]] },
     { label: "", items: [["settings", "Settings"]] },
   ];
   const mobile: [string, string][] = [
     ["dashboard", "Home"],
     ["leads", "Leads"],
     ["organisations", "Schools"],
+    ["health", "Health"],
     ["followups", "Follow"],
-    ["onboarding", "Setup"],
   ];
   const link = (view: string) => baseUrl(input.basePath, view === "dashboard" ? {} : { view });
   const active = navKey(input.view);
@@ -143,6 +145,146 @@ function pageHead(title: string, description: string, action = "") {
 
 function empty(title: string, body: string, action = "") {
   return `<div class="empty"><strong>${escapeHtml(title)}</strong><p>${escapeHtml(body)}</p>${action}</div>`;
+}
+
+/* ---------- Health: who to call today ---------- */
+
+const HEALTH_CSS = `<style>.hcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}.hcard{display:block;background:#fff;border:1px solid var(--line);border-left:5px solid #d0d5dd;border-radius:13px;padding:16px;box-shadow:var(--shadow)}.hcard.red{border-left-color:var(--red)}.hcard.amber{border-left-color:#f79009}.hcard.green{border-left-color:var(--green)}.hcard h3{margin:8px 0 6px;font-size:16px}.hcard ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}.hcall{padding:16px 19px;border-top:1px solid var(--line)}.hcall:first-child{border-top:0}.hcall.red{background:linear-gradient(90deg,var(--redbg),#fff 40%)}.hcall-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.hcall-top strong{font-size:15px}.hprob{margin:8px 0;padding-left:18px}.hsay{background:#f8fafc;border:1px dashed var(--line);border-radius:9px;padding:8px 10px;font-size:13px;margin:8px 0}.hdone summary{list-style:none}.hdone summary::-webkit-details-marker{display:none}.hdone[open] summary{background:#eef2ff}.hdone form{margin-top:10px;display:grid;gap:8px;max-width:420px}.hdone select,.hdone textarea{border:1px solid #d0d5dd;border-radius:9px;padding:9px;width:100%}.hchips{display:flex;flex-wrap:wrap;gap:6px}.hbar{height:8px;background:#eef2ff;border-radius:99px;overflow:hidden;min-width:80px}.hbar b{display:block;height:100%;background:var(--brand)}@media(max-width:720px){.hcall .actions .btn{flex:1}}</style>`;
+
+const HEALTH_OP_LABELS: Record<string, string> = {
+  markAttendance: "Class attendance",
+  assignStudentFees: "Fees assign",
+  collectFee: "Fees collect",
+  collectPartialFees: "Fees collect",
+  issueFeeReceipt: "Fee receipt",
+  createAdhocInvoice: "Invoice",
+  createStudent: "Admission",
+  updateStudent: "Student update",
+  markStudentLeft: "Student left",
+  saveExpense: "Expense",
+  saveTimetableSlot: "Timetable",
+  copyTimetableDay: "Timetable",
+  markStaffAttendance: "Staff attendance (office se)",
+  adminSetPassword: "Password reset",
+  "POST /api/v1/support/login-as": "Teacher ke account se login",
+  publishNotice: "Notice",
+  decideLeave: "Leave approve",
+  issueDocument: "Document",
+  sendFeeReminders: "Fee reminder",
+  saveStaffPayroll: "Payroll",
+};
+
+function healthBadge(tone: "red" | "amber" | "green") {
+  return tone === "red" ? `<span class="badge danger">🔴 Call karo</span>` : tone === "amber" ? `<span class="badge warning">🟡 Dhyan do</span>` : `<span class="badge positive">🟢 Theek</span>`;
+}
+
+function daysAgoLabel(day: string, today: string) {
+  if (!day) return "Kabhi nahi";
+  if (day === today) return "Aaj";
+  const diff = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
+  return diff === 1 ? "Kal" : `${diff} din pehle`;
+}
+
+function healthCallRow(basePath: string, session: SaasAdminSession, c: CallItem, showSchool: boolean) {
+  const detail = c.person.detail === c.person.role ? "" : c.person.detail;
+  const who = [c.person.role, detail, showSchool ? c.school : ""].filter(Boolean).map(escapeHtml).join(" · ");
+  const last = c.lastCall
+    ? `<div class="muted small">Pichhli call: ${escapeHtml(dateLabel(c.lastCall.at))} · ${escapeHtml(c.lastCall.outcome)}${c.lastCall.note ? ` · “${escapeHtml(c.lastCall.note)}”` : ""} (${escapeHtml(c.lastCall.by)})</div>`
+    : "";
+  const contact = c.person.phone
+    ? `<a class="btn primary" href="tel:+91${c.person.phone}">📞 Call</a><a class="btn" href="https://wa.me/91${c.person.phone}" target="_blank" rel="noopener">💬 WhatsApp</a>`
+    : `<span class="badge danger">Phone number nahi hai</span>`;
+  const outcomes = CALL_OUTCOMES.map((o) => `<option>${escapeHtml(o)}</option>`).join("");
+  return `<div class="hcall ${c.snoozed ? "" : c.tone}">
+    <div class="hcall-top">${c.snoozed ? `<span class="badge">✅ Call ho chuki</span>` : healthBadge(c.tone)}<strong>${escapeHtml(c.person.name)}</strong><span class="muted small">${who}</span></div>
+    <ul class="hprob">${c.problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>
+    ${c.snoozed ? "" : `<div class="hsay">💬 Bolna: “${escapeHtml(c.say)}”</div>`}
+    ${last}
+    <div class="actions" style="margin-top:10px">${contact}
+      <details class="hdone"><summary class="btn">✅ Call ho gaya</summary>
+        <form method="post" action="${basePath}/health/call">${csrfField(session)}
+          <input type="hidden" name="orgId" value="${escapeHtml(c.orgId)}"><input type="hidden" name="userId" value="${escapeHtml(c.person.userId)}"><input type="hidden" name="name" value="${escapeHtml(c.person.name)}">
+          <select name="outcome" required><option value="">Kya hua?</option>${outcomes}</select>
+          <textarea name="note" rows="2" placeholder="Note (jaise: phone kharab tha, kal training denge)"></textarea>
+          <button class="btn primary">Save</button>
+        </form>
+      </details>
+    </div>
+  </div>`;
+}
+
+function healthCallsPanel(basePath: string, session: SaasAdminSession, title: string, calls: CallItem[], showSchool: boolean, emptyText: string) {
+  return `<section class="panel"><div class="panel-head"><h2>${escapeHtml(title)}</h2><span class="muted small">${calls.length}</span></div>${
+    calls.length ? calls.map((c) => healthCallRow(basePath, session, c, showSchool)).join("") : empty("Sab theek", emptyText)
+  }</section>`;
+}
+
+function healthFixesPanel(fixes: FixItem[], showSchool: boolean) {
+  if (!fixes.length) return "";
+  return `<section class="panel"><div class="panel-head"><h2>🛠 Data theek karo</h2><span class="muted small">${fixes.length}</span></div><div class="panel-body"><ul class="activity">${fixes
+    .map((f) => `<li>${showSchool ? `<strong>${escapeHtml(f.school)}</strong> · ` : ""}${escapeHtml(f.problem)}</li>`)
+    .join("")}</ul></div></section>`;
+}
+
+function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: Awaited<ReturnType<typeof healthOverview>>) {
+  const cards = data.schools
+    .map((s) => {
+      const open = s.calls.filter((c) => !c.snoozed).length;
+      return `<a class="hcard ${s.tone}" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">${healthBadge(s.tone)}<h3>${escapeHtml(s.name)}</h3>${
+        s.summary.length ? `<ul>${s.summary.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : `<div class="muted small">Sab theek chal raha hai</div>`
+      }<div class="small" style="margin-top:10px;font-weight:700">${open ? `${open} call baaki` : "Koi call baaki nahi"} →</div></a>`;
+    })
+    .join("");
+  const all = data.schools.flatMap((s) => s.calls);
+  const open = all.filter((c) => !c.snoozed).sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1));
+  const done = all.filter((c) => c.snoozed);
+  return `${HEALTH_CSS}${pageHead("Health", "Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain (weekly off aur chhuttiyan nahi). Page khulte hi naya hisaab.")}
+    ${data.schools.length ? `<section class="hcards">${cards}</section>` : empty("Koi school nahi", "Jin schools me teachers hain aur pichhle 30 din me use hua, wo yahan dikhenge.")}
+    ${healthCallsPanel(basePath, session, "📞 Aaj call karo", open, true, "Aaj kisi ko call karne ki zaroorat nahi.")}
+    ${done.length ? healthCallsPanel(basePath, session, "✅ Pichhle 7 din me call ho chuki", done, true, "") : ""}
+    ${healthFixesPanel(data.schools.flatMap((s) => s.fixes), true)}`;
+}
+
+function healthDetailHtml(basePath: string, session: SaasAdminSession, s: SchoolHealth, today: string) {
+  const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
+  const bar = (a: number, b: number) => `<div class="actions" style="align-items:center"><div class="hbar"><b style="width:${pct(a, b)}%"></b></div>${a}/${b}</div>`;
+  const trend = s.trend.map((d) => `<tr><td>${escapeHtml(dateLabel(d.day))}</td><td>${bar(d.teachersActive, d.teachersTotal)}</td><td>${bar(d.classesMarked, d.classesTotal)}</td></tr>`).join("");
+  const phoneCell = (phone: string) => (phone ? `<a class="btn" href="tel:+91${phone}">📞</a>` : `<span class="badge danger">No phone</span>`);
+  const teachers = s.teachers
+    .map((t) => {
+      const away = t.awayDays >= 3 ? "due-hot" : t.awayDays >= 2 ? "due-soon" : "";
+      const checkin = t.selfCheckins || t.officeCheckins ? `${t.selfCheckins} khud · ${t.officeCheckins} office` : "—";
+      const unmarked = t.unmarkedLastDay.length ? `<span class="badge warning">${escapeHtml(t.unmarkedLastDay.join(", "))}</span>` : `<span class="muted">—</span>`;
+      return `<tr><td><strong>${escapeHtml(t.name)}</strong><div class="muted small">${escapeHtml(t.classes.join(", ") || "Koi class nahi")}</div></td><td class="${away}">${escapeHtml(daysAgoLabel(t.lastActive, today))}</td><td>${unmarked}</td><td class="small">${checkin}</td><td>${phoneCell(t.phone)}</td></tr>`;
+    })
+    .join("");
+  const admins = s.admins
+    .map((a) => {
+      const work = new Map<string, number>();
+      for (const [op, n] of Object.entries(a.ops7)) {
+        const label = HEALTH_OP_LABELS[op];
+        if (label) work.set(label, (work.get(label) || 0) + n);
+      }
+      const chips =
+        [...work.entries()]
+          .sort((x, y) => y[1] - x[1])
+          .map(([k, n]) => `<span class="badge">${escapeHtml(k)} ${n}</span>`)
+          .join(" ") || `<span class="muted small">Is hafte kuch nahi</span>`;
+      return `<tr><td><strong>${escapeHtml(a.name)}</strong><div class="muted small">${escapeHtml(a.role)}</div></td><td class="${a.awayDays >= 2 ? "due-hot" : ""}">${escapeHtml(daysAgoLabel(a.lastActive, today))}</td><td><div class="hchips">${chips}</div></td><td>${phoneCell(a.phone)}</td></tr>`;
+    })
+    .join("");
+  const features = s.features.map((f) => `<span class="badge ${f.used ? "positive" : ""}">${f.used ? "✅" : "❌"} ${escapeHtml(f.label)}</span>`).join(" ");
+  const sub = `Aakhri school-din: ${s.lastSchoolDay ? dateLabel(s.lastSchoolDay) : "—"} · Aakhri fees entry: ${s.lastFeeDay ? dateLabel(s.lastFeeDay) : "kabhi nahi"}`;
+  return `${HEALTH_CSS}<div class="small" style="margin-bottom:10px"><a class="muted" href="${baseUrl(basePath, { view: "health" })}">← Saare schools</a></div>
+    ${pageHead(s.name, sub, healthBadge(s.tone))}
+    ${healthCallsPanel(basePath, session, "📞 Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
+    <section class="panel"><div class="panel-head"><h2>Features (30 din)</h2></div><div class="panel-body hchips">${features}</div></section>
+    <div class="split">
+      <section class="panel"><div class="panel-head"><h2>Teachers</h2><span class="muted small">Check-in: pichhle 5 school-din</span></div><div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Aakhri baar</th><th>Attendance nahi lagi</th><th>Check-in</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Pichhle 7 school-din</h2></div><div class="table-wrap"><table><thead><tr><th>Din</th><th>Teachers aaye</th><th>Classes marked</th></tr></thead><tbody>${trend || `<tr><td colspan="3" class="muted">School abhi live nahi hua</td></tr>`}</tbody></table></div></section>
+    </div>
+    <section class="panel"><div class="panel-head"><h2>Admins</h2><span class="muted small">Is hafte kya kiya</span></div><div class="table-wrap"><table><thead><tr><th>Admin</th><th>Aakhri baar</th><th>Kaam (7 din)</th><th></th></tr></thead><tbody>${admins}</tbody></table></div></section>
+    ${healthFixesPanel(s.fixes, false)}`;
 }
 
 type FormPricing = { perStudentMonthly: number; minimumYearly: number };
@@ -560,6 +702,13 @@ export async function adminPortalHtml(input: {
   } else if (view === "support") {
     const tickets = await prisma.saasSupportTicket.findMany({ orderBy: { createdAt: "desc" }, include: { org: true }, take: 80 });
     body = `${pageHead("Support", "Internal tickets against customer organisations.")}<section class="panel"><div class="panel-body"><form method="post" action="${input.basePath}/crm/support" class="form-grid">${csrfField(input.session)}<div class="field"><label>Organisation</label><select name="orgId">${customers.map((o) => `<option value="${o.id}">${escapeHtml(o.schoolName)}</option>`).join("")}</select></div><div class="field"><label>Subject</label><input name="subject" required></div><div class="field full"><label>Details</label><textarea name="body"></textarea></div><div class="form-actions"><button class="btn primary">Open ticket</button></div></form></div></section><section class="panel"><div class="table-wrap">${tickets.length ? `<table><thead><tr><th>School</th><th>Subject</th><th>Status</th><th>Opened</th></tr></thead><tbody>${tickets.map((t) => `<tr><td>${escapeHtml(t.org.schoolName)}</td><td>${escapeHtml(t.subject)}</td><td>${badge(t.status)}</td><td>${dateLabel(t.createdAt)}</td></tr>`).join("")}</tbody></table>` : empty("No tickets", "Open a ticket for a customer school.")}</div></section>`;
+  } else if (view === "health") {
+    if (input.id) {
+      const school = await schoolHealthDetail(input.id);
+      body = school ? healthDetailHtml(input.basePath, input.session, school, istDay()) : empty("School nahi mila", "Ye school ab nahi hai.");
+    } else {
+      body = healthOverviewHtml(input.basePath, input.session, await healthOverview());
+    }
   } else if (view === "usage") {
     const u = await usageSummary();
     const peak = Math.max(1, ...u.daily.map((d) => d.users));
