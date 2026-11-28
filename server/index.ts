@@ -111,6 +111,7 @@ import {
 import { adminInvoicePdf } from "../lib/saas-invoice-pdf";
 import { sendSaasEmailEvent } from "../lib/saas-email";
 import { createPaymentLink, createPlan, getPaymentLink, markCouponUsed, quoteForSchool, setCouponActive, setPlanActive, updateSitePricing } from "../lib/saas-pricing";
+import { createAddon, setAddonActive } from "../lib/saas-addons";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
 import { privacyPolicyHtml } from "../lib/privacy-policy";
@@ -1276,6 +1277,24 @@ app.post(["/settings/pricing", "/anekio-admin/settings/pricing"], async (req, re
   }
 });
 
+app.post(["/settings/addons", "/anekio-admin/settings/addons"], async (req, res, next) => {
+  if (!adminRouteRequest(req)) return next();
+  const session = requireAdminAction(req, res);
+  if (!session) return;
+  const basePath = adminBase(req);
+  try {
+    const body = req.body || {};
+    if (body.action === "toggle") {
+      const row = await setAddonActive(String(body.id || ""), body.active === "true", session.email);
+      return res.redirect(303, `${basePath || "/"}?view=pricing&saved=${encodeURIComponent(`${row.name} ${row.active ? "switched on" : "switched off"}.`)}`);
+    }
+    const row = await createAddon(body, session.email);
+    res.redirect(303, `${basePath || "/"}?view=pricing&saved=${encodeURIComponent(`Add-on ${row.name} added.`)}`);
+  } catch (e) {
+    res.redirect(303, `${basePath || "/"}?view=pricing&error=${encodeURIComponent(e instanceof Error ? e.message : "Could not save the add-on.")}`);
+  }
+});
+
 app.post(["/settings/plans", "/anekio-admin/settings/plans"], async (req, res, next) => {
   if (!adminRouteRequest(req)) return next();
   const session = requireAdminAction(req, res);
@@ -1675,7 +1694,7 @@ app.post("/api/saas/paylink-quote", async (req, res) => {
   try {
     const students = Math.min(100000, Math.max(0, Math.floor(Number(req.body?.students) || 0)));
     const quote = await quoteForSchool({ students, link: req.body?.link, strict: true });
-    res.json({ ok: true, quote: { total: quote.total, usedMinimum: quote.usedMinimum, minimumYearly: quote.minimumYearly, students: quote.students } });
+    res.json({ ok: true, quote: { total: quote.total, grandTotal: quote.grandTotal, addonsTotal: quote.addonsTotal, usedMinimum: quote.usedMinimum, minimumYearly: quote.minimumYearly, students: quote.students } });
   } catch (e) {
     sendError(res, 400, e instanceof Error ? e.message : "Could not price this.");
   }

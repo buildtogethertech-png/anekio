@@ -1747,6 +1747,9 @@ model SaasPayment {
   /// Checkout details: coupon used and students priced, for audit and coupon counting.
   couponCode   String    @default("")
   studentCount Int?
+  /// One-time add-ons in this payment ([{ id, name, amount, qty }]) and their total, which is not part of the plan price.
+  addonsJson   String    @default("[]")
+  addonsTotal  Int       @default(0)
   createdAt DateTime     @default(now())
   paidAt    DateTime?
 
@@ -1815,6 +1818,22 @@ model SaasSitePricing {
 }
 
 /// Sellable Anekio plans (admin → Pricing). A plan sets the price and how long a payment keeps the school active.
+/// One-time charges sold on a payment link (onboarding, training visit, devices). Prices include GST, like plans.
+/// SaaS admin (createdBy is the admin email), not a school User, so createdBy/updatedBy relations do not apply.
+model SaasAddon {
+  id        String   @id @default(cuid())
+  name      String
+  /// ₹ for one (GST included).
+  amount    Int
+  /// true = sold by quantity (₹ amount × quantity), e.g. beacon devices.
+  perUnit   Boolean  @default(false)
+  note      String   @default("")
+  active    Boolean  @default(true)
+  createdBy String   @default("")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 model SaasPlan {
   id                String   @id @default(cuid())
   name              String
@@ -1859,6 +1878,8 @@ model SaasCoupon {
   orgId         String?
   /// Payment link: the plan sold (price + validity). Discount = kind/value on top of it.
   planId        String?
+  /// Payment link: one-time add-ons, priced when the link was made: [{ id, name, amount, qty }].
+  addonsJson    String    @default("[]")
   createdBy     String    @default("")
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt

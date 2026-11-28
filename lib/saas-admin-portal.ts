@@ -3,6 +3,7 @@ import { googleAdminAuthConfigured, localAdminLoginAvailable, type SaasAdminSess
 import { PIPELINE_STAGES, firstName, greetingFor, isCustomerOrg } from "./saas-crm";
 import { getSaasEmailSettings, listSaasEmailDeliveryLogs, renderSaasEmailTemplate, type SaasEmailDeliveryLogRow } from "./saas-email";
 import { getSitePricing, listCoupons, listPlans } from "./saas-pricing";
+import { addonLineLabel, addonsTotal, listAddons, parseAddons } from "./saas-addons";
 import { RENEWAL_GRACE_DAYS } from "./anekio-site";
 import { activeStudents, onFreeTrial, paidSeats, SEAT_STEP, seatSlab } from "./seats";
 import { couponLabel, couponProblem, monthsForCycle, quotePrice, validityLabel } from "./saas-quote";
@@ -769,32 +770,139 @@ async function supportUsersPanel(input: { basePath: string; session: SaasAdminSe
 }
 
 /** Billing → Pricing: sellable plans used by payment links. */
-async function plansPanel(basePath: string, session: SaasAdminSession) {
-  const plans = await listPlans();
-  return `<section class="panel"><div class="panel-head"><h2>Plans for payment links</h2>${badge(`${plans.filter((pl) => pl.active).length} ACTIVE`)}</div><div class="panel-body">
-    <p class="muted">A plan is what you sell on a payment link: price per student, a minimum, and how long one payment keeps the school active. Validity sets the subscription end date automatically.</p>
-    <table class="table" style="margin:12px 0 18px"><thead><tr><th>Plan</th><th>Price</th><th>Minimum</th><th>Validity</th><th>Status</th><th></th></tr></thead><tbody>
-      ${plans
-        .map(
-          (pl) => `<tr><td><strong>${escapeHtml(pl.name)}</strong>${pl.trialDays > 0 ? ` ${badge("FREE TRIAL")}` : ""}</td><td>${pl.trialDays > 0 ? "Free" : `₹${pl.perStudentMonthly} / student / month`}</td><td>${pl.trialDays > 0 ? "—" : money(pl.minimumYearly)}</td><td>${pl.trialDays > 0 ? `${pl.trialDays} days` : validityLabel(pl.validityMonths)}</td><td>${badge(pl.active ? "ACTIVE" : "OFF")}</td>
-          <td><form method="post" action="${basePath}/settings/plans">${csrfField(session)}<input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="${escapeHtml(pl.id)}"><input type="hidden" name="active" value="${pl.active ? "false" : "true"}"><button class="btn" type="submit">${pl.active ? "Switch off" : "Switch on"}</button></form></td></tr>`
-        )
-        .join("")}
-    </tbody></table>
-    <form method="post" action="${basePath}/settings/plans">${csrfField(session)}
-      <div class="form-grid">
-        <div class="field"><label>Plan type</label><select name="planType" id="plan-type"><option value="PAID">Paid plan</option><option value="TRIAL">Free trial (no payment)</option></select></div>
-        <div class="field"><label>Plan name</label><input name="name" required maxlength="60" placeholder="Standard"></div>
-        <div class="field plan-paid"><label>₹ per student per month</label><input name="perStudentMonthly" type="number" min="0" placeholder="5"></div>
-        <div class="field plan-paid"><label>Minimum for the period (₹)</label><input name="minimumYearly" type="number" min="0" placeholder="12000"></div>
-        <div class="field plan-paid"><label>Validity</label><select name="validityMonths"><option value="12">1 year</option><option value="6">6 months</option><option value="3">3 months</option><option value="1">1 month</option><option value="24">2 years</option><option value="36">3 years</option></select></div>
-        <div class="field plan-trial" style="display:none"><label>Trial length (days)</label><input name="trialDays" type="number" min="1" max="90" value="30"><span class="muted small">The link creates the school and its login straight away — no payment.</span></div>
+const PRICING_CSS = `<style>
+.pr-wrap{display:grid;gap:18px}
+.pr-sec{background:#fff;border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.pr-sec-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:18px 20px;border-bottom:1px solid var(--line)}
+.pr-sec-head h2{margin:0;font-size:17px;display:flex;align-items:center;gap:10px}.pr-sec-head h2 i{font-style:normal;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;background:#eef2ff;font-size:17px}
+.pr-sec-head p{margin:4px 0 0 44px;color:var(--muted);font-size:13px;max-width:620px}
+.pr-body{padding:18px 20px}
+.pr-site{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:22px;align-items:start}
+.pr-big{font-size:34px;font-weight:850;letter-spacing:-.03em;line-height:1}.pr-big small{font-size:15px;font-weight:650;color:var(--muted);letter-spacing:0}
+.pr-min{margin-top:8px;color:#475467;font-size:13.5px}
+.pr-calc{background:#f8fafc;border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:10px}
+.pr-calc label{font-size:12px;font-weight:750;color:#344054}.pr-calc input{width:100%;border:1px solid #d0d5dd;border-radius:10px;padding:10px 12px;font-size:15px}
+.pr-calc-out{font-size:24px;font-weight:850;letter-spacing:-.02em}.pr-calc-out small{display:block;font-size:12px;font-weight:600;color:var(--muted);letter-spacing:0;margin-top:2px}
+.pr-chips{display:flex;flex-wrap:wrap;gap:6px}.pr-chips span{font-size:12px;font-weight:700;border-radius:8px;padding:4px 9px;background:#fff;border:1px solid var(--line);color:#475467}
+.pr-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px}
+.pr-card{border:1px solid var(--line);border-radius:14px;padding:16px;display:grid;gap:8px;align-content:start;background:#fff}
+.pr-card.off{background:#fafbfc;opacity:.7}
+.pr-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.pr-card-top strong{font-size:15px}
+.pr-price{font-size:22px;font-weight:850;letter-spacing:-.02em}.pr-price small{font-size:12.5px;font-weight:650;color:var(--muted);letter-spacing:0}
+.pr-meta{font-size:12.5px;color:var(--muted);line-height:1.5}
+.pr-tag{font-size:11px;font-weight:800;border-radius:999px;padding:3px 8px;background:#f2f4f7;color:#475467;white-space:nowrap}.pr-tag.on{background:var(--greenbg);color:var(--green)}.pr-tag.trial{background:#f5f3ff;color:#6d28d9}.pr-tag.once{background:#fff7ed;color:#c2410c}
+.pr-card form{margin:0}.pr-card .btn{padding:7px 11px;font-size:12.5px}
+.pr-new{border:1.5px dashed #c7d2fe;background:#fafaff;display:grid;place-items:center;text-align:center;min-height:150px;cursor:pointer;color:var(--brand);font-weight:800}
+.pr-new summary{list-style:none;cursor:pointer;width:100%;padding:12px}.pr-new summary::-webkit-details-marker{display:none}
+.pr-new[open]{place-items:stretch;text-align:left;color:var(--ink);cursor:auto;grid-column:1/-1;background:#fff;border-style:solid;border-color:var(--line)}
+.pr-new[open] summary{font-size:15px;padding:0 0 10px}
+.pr-edit summary{list-style:none;cursor:pointer;display:inline-flex}.pr-edit summary::-webkit-details-marker{display:none}
+.pr-edit[open] summary{margin-bottom:14px}
+.pr-flow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;font-size:13px;color:#475467;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.pr-flow b{background:#fff;border:1px solid var(--line);border-radius:8px;padding:3px 8px;color:var(--ink)}
+.pl-addons{display:grid;gap:8px}.pl-addon{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:10px;padding:9px 11px;font-size:13.5px}
+.pl-addon input[type=checkbox]{width:17px;height:17px}.pl-addon .qty{width:70px;border:1px solid #d0d5dd;border-radius:8px;padding:5px 7px;margin-left:auto}
+.pl-addon em{font-style:normal;font-weight:800;margin-left:auto}.pl-addon .qty+em{margin-left:8px}
+@media(max-width:820px){.pr-site{grid-template-columns:1fr}.pr-sec-head p{margin-left:0}}
+</style>`;
+
+async function pricingPageHtml(basePath: string, session: SaasAdminSession) {
+  const [p, plans, addons] = await Promise.all([getSitePricing(), listPlans(), listAddons()]);
+  const examples = [100, 300, 500, 1000].map((n) => ({ n, q: quotePrice(p, n) }));
+  const minStudents = p.perStudentMonthly ? Math.ceil(p.minimumYearly / (p.perStudentMonthly * 12)) : 0;
+  const planCard = (pl: (typeof plans)[number]) => {
+    const trial = pl.trialDays > 0;
+    const toggle = `<form method="post" action="${basePath}/settings/plans">${csrfField(session)}<input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="${escapeHtml(pl.id)}"><input type="hidden" name="active" value="${pl.active ? "false" : "true"}"><button class="btn" type="submit">${pl.active ? "Switch off" : "Switch on"}</button></form>`;
+    return `<div class="pr-card${pl.active ? "" : " off"}">
+      <div class="pr-card-top"><strong>${escapeHtml(pl.name)}</strong><span class="pr-tag ${trial ? "trial" : pl.active ? "on" : ""}">${trial ? "Free trial" : pl.active ? "Active" : "Off"}</span></div>
+      <div class="pr-price">${trial ? `Free <small>for ${pl.trialDays} days</small>` : `₹${pl.perStudentMonthly} <small>/ student / month</small>`}</div>
+      <div class="pr-meta">${trial ? "No payment. The link creates the school straight away." : `Runs for <b>${escapeHtml(validityLabel(pl.validityMonths))}</b> per payment · minimum ${money(pl.minimumYearly)}`}</div>
+      ${toggle}
+    </div>`;
+  };
+  const addonCard = (a: (typeof addons)[number]) => {
+    const toggle = `<form method="post" action="${basePath}/settings/addons">${csrfField(session)}<input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="${escapeHtml(a.id)}"><input type="hidden" name="active" value="${a.active ? "false" : "true"}"><button class="btn" type="submit">${a.active ? "Switch off" : "Switch on"}</button></form>`;
+    return `<div class="pr-card${a.active ? "" : " off"}">
+      <div class="pr-card-top"><strong>${escapeHtml(a.name)}</strong><span class="pr-tag once">${a.perUnit ? "Per piece" : "One-time"}</span></div>
+      <div class="pr-price">${money(a.amount)} <small>${a.perUnit ? "each" : "once"}</small></div>
+      <div class="pr-meta">${a.note ? escapeHtml(a.note) : "GST included. Paid once, never on renewal."}</div>
+      ${toggle}
+    </div>`;
+  };
+  return `${PRICING_CSS}${pageHead("Pricing", "Three things: the price on the website, the plans you sell on payment links, and one-time add-ons.")}
+  <div class="pr-wrap">
+    <div class="pr-flow">How a sale works: <b>Plan</b> + <b>Add-ons</b> (optional) + <b>Discount</b> (optional) → <a class="btn" href="${baseUrl(basePath, { view: "payment-links" })}">Make a payment link →</a></div>
+
+    <section class="pr-sec">
+      <div class="pr-sec-head"><div><h2><i>🌐</i>Website price</h2><p>What a new school sees on anekio.com and pays if it signs up by itself. Discounts never show here.</p></div></div>
+      <div class="pr-body pr-site">
+        <div>
+          <div class="pr-big">₹${p.perStudentMonthly} <small>per student per month</small></div>
+          <div class="pr-min">Billed yearly · minimum <b>${money(p.minimumYearly)}</b> a year${minStudents ? ` (schools under ${minStudents} students pay the minimum)` : ""}</div>
+          <div class="pr-chips" style="margin-top:14px">${examples.map(({ n, q }) => `<span>${n} students → ${money(q.total)}/yr</span>`).join("")}</div>
+          <details class="pr-edit" style="margin-top:16px"><summary class="btn">✏️ Change website price</summary>
+            <form method="post" action="${basePath}/settings/pricing">${csrfField(session)}
+              <input type="hidden" name="listPrice" value="${p.minimumYearly}"><input type="hidden" name="discountOn" value="false"><input type="hidden" name="discountType" value="AMOUNT"><input type="hidden" name="discountValue" value="0"><input type="hidden" name="billingPeriod" value="year"><input type="hidden" name="trialDays" value="${p.trialDays}">
+              <div class="form-grid">
+                <div class="field"><label>₹ per student per month</label><input name="perStudentMonthly" type="number" min="0" required value="${p.perStudentMonthly}"></div>
+                <div class="field"><label>Minimum per year (₹)</label><input name="minimumYearly" type="number" min="0" required value="${p.minimumYearly}"></div>
+                <div class="field"><label>Plan name on the website</label><input name="planName" required value="${escapeHtml(p.planName)}"></div>
+                <div class="field"><label>Offer label (optional)</label><input name="offerLabel" value="${escapeHtml(p.offerLabel)}" placeholder="Early bird"></div>
+              </div>
+              <div class="form-actions"><button class="btn primary" type="submit">Publish on website</button></div>
+            </form>
+          </details>
+        </div>
+        <div class="pr-calc">
+          <label for="pr-n">Try it: how many students?</label>
+          <input id="pr-n" type="number" min="1" value="250" inputmode="numeric">
+          <div class="pr-calc-out" id="pr-out"></div>
+        </div>
       </div>
-      <script>(function(){var t=document.getElementById("plan-type");function u(){var tr=t.value==="TRIAL";document.querySelectorAll(".plan-paid").forEach(function(e){e.style.display=tr?"none":"";});document.querySelectorAll(".plan-trial").forEach(function(e){e.style.display=tr?"":"none";});var r=document.querySelector("[name=perStudentMonthly]");if(r)r.required=!tr;if(tr&&!document.querySelector("[name=name]").value)document.querySelector("[name=name]").value="Free trial";}t.addEventListener("change",u);u();})();</script>
-      <div class="form-actions"><button class="btn primary" type="submit">Add plan</button></div>
-    </form>
-  </div></section>`;
+      <script>(function(){var n=document.getElementById("pr-n"),o=document.getElementById("pr-out"),r=${p.perStudentMonthly},m=${p.minimumYearly};function inr(x){return "₹"+Math.round(x).toLocaleString("en-IN");}function u(){var s=Math.max(0,Math.floor(+n.value||0)),y=Math.max(m,s*r*12);o.innerHTML=inr(y)+" / year<small>"+(s*r*12<m?"Minimum applies":s+" × ₹"+r+" × 12 months")+" · about "+inr(y/12)+" a month</small>";}n.addEventListener("input",u);u();})();</script>
+    </section>
+
+    <section class="pr-sec">
+      <div class="pr-sec-head"><div><h2><i>📦</i>Plans</h2><p>What you sell on a payment link. Each payment keeps the school active for the plan's period; a 1-month plan renews month by month.</p></div><span class="pr-tag on">${plans.filter((x) => x.active).length} active</span></div>
+      <div class="pr-body pr-grid">
+        ${plans.map(planCard).join("")}
+        <details class="pr-card pr-new"><summary>＋ New plan</summary>
+          <form method="post" action="${basePath}/settings/plans">${csrfField(session)}
+            <div class="form-grid">
+              <div class="field"><label>Type</label><select name="planType" id="plan-type"><option value="PAID">Paid plan</option><option value="TRIAL">Free trial (no payment)</option></select></div>
+              <div class="field"><label>Name</label><input name="name" required maxlength="60" placeholder="Monthly / Yearly / Onboarding month"></div>
+              <div class="field plan-paid"><label>₹ per student per month</label><input name="perStudentMonthly" type="number" min="0" placeholder="15"></div>
+              <div class="field plan-paid"><label>Runs for</label><select name="validityMonths"><option value="12">1 year</option><option value="1">1 month</option><option value="3">3 months</option><option value="6">6 months</option><option value="24">2 years</option><option value="36">3 years</option></select></div>
+              <div class="field plan-paid"><label>Minimum for that period (₹)</label><input name="minimumYearly" type="number" min="0" placeholder="12000"><span class="muted small">For a 1-month plan, the minimum for one month.</span></div>
+              <div class="field plan-trial" style="display:none"><label>Trial length (days)</label><input name="trialDays" type="number" min="1" max="90" value="30"></div>
+            </div>
+            <script>(function(){var t=document.getElementById("plan-type");function u(){var tr=t.value==="TRIAL";document.querySelectorAll(".plan-paid").forEach(function(e){e.style.display=tr?"none":"";});document.querySelectorAll(".plan-trial").forEach(function(e){e.style.display=tr?"":"none";});var r=document.querySelector("[name=perStudentMonthly]");if(r)r.required=!tr;}t.addEventListener("change",u);u();})();</script>
+            <div class="form-actions"><button class="btn primary" type="submit">Add plan</button></div>
+          </form>
+        </details>
+      </div>
+    </section>
+
+    <section class="pr-sec">
+      <div class="pr-sec-head"><div><h2><i>➕</i>Add-ons</h2><p>One-time charges you can put on a payment link: onboarding, a training visit, beacon devices. Paid once with the first payment, never again on renewal. Prices include GST.</p></div><span class="pr-tag once">${addons.filter((x) => x.active).length} active</span></div>
+      <div class="pr-body pr-grid">
+        ${addons.map(addonCard).join("")}
+        <details class="pr-card pr-new"${addons.length ? "" : " open"}><summary>＋ New add-on</summary>
+          <form method="post" action="${basePath}/settings/addons">${csrfField(session)}
+            <div class="form-grid">
+              <div class="field"><label>Name</label><input name="name" required maxlength="60" placeholder="Onboarding charge"></div>
+              <div class="field"><label>Price (₹, GST included)</label><input name="amount" type="number" min="1" required placeholder="5000"></div>
+              <div class="field"><label>Charged</label><select name="perUnit"><option value="0">Once</option><option value="1">Per piece (you set the quantity on the link)</option></select></div>
+              <div class="field"><label>Note (optional)</label><input name="note" maxlength="120" placeholder="Setup, data import and staff training"></div>
+            </div>
+            <div class="form-actions"><button class="btn primary" type="submit">Add add-on</button></div>
+          </form>
+        </details>
+      </div>
+    </section>
+  </div>`;
 }
+
 
 export async function adminPortalHtml(input: {
   basePath: string;
@@ -1072,35 +1180,21 @@ export async function adminPortalHtml(input: {
         </form>
       </div></section>`;
   } else if (view === "pricing") {
-    const p = await getSitePricing();
-    const examples = [100, 300, 500, 1000, 2000].map((n) => ({ n, q: quotePrice(p, n) }));
-    body = `${pageHead("Pricing", "Per-student pricing shown on the website and charged at checkout. Changes apply immediately.")}
-      <section class="panel"><div class="panel-head"><h2>Current price</h2>${badge(`₹${p.perStudentMonthly}/STUDENT/MONTH`)}</div>
-      <div class="panel-body">
-        <p class="muted">Yearly price = the higher of <strong>${money(p.minimumYearly)}</strong> or <strong>students × ₹${p.perStudentMonthly} × 12</strong>.</p>
-        <table class="table" style="margin:12px 0 18px"><thead><tr><th>Students</th><th>Yearly price</th><th></th></tr></thead><tbody>
-          ${examples.map(({ n, q }) => `<tr><td>${n}</td><td><strong>${money(q.total)}</strong></td><td class="muted small">${q.usedMinimum ? "minimum applies" : `${n} × ₹${p.perStudentMonthly} × 12`}</td></tr>`).join("")}
-        </tbody></table>
-        <form method="post" action="${input.basePath}/settings/pricing">${csrfField(input.session)}
-          <input type="hidden" name="listPrice" value="${p.minimumYearly}"><input type="hidden" name="discountOn" value="false"><input type="hidden" name="discountType" value="AMOUNT"><input type="hidden" name="discountValue" value="0"><input type="hidden" name="billingPeriod" value="year"><input type="hidden" name="trialDays" value="${p.trialDays}">
-          <div class="form-grid">
-            <div class="field"><label>Plan name</label><input name="planName" required value="${escapeHtml(p.planName)}" placeholder="School"></div>
-            <div class="field"><label>Offer label (optional)</label><input name="offerLabel" value="${escapeHtml(p.offerLabel)}" placeholder="Launch offer"></div>
-            <div class="field"><label>₹ per student per month</label><input name="perStudentMonthly" type="number" min="0" required value="${p.perStudentMonthly}"></div>
-            <div class="field"><label>Minimum per year (₹)</label><input name="minimumYearly" type="number" min="0" required value="${p.minimumYearly}"><span class="muted small">Small schools pay this.</span></div>
-          </div>
-          <div class="form-actions"><button class="btn primary" type="submit">Publish pricing</button></div>
-        </form>
-      </div></section>
-      ${await plansPanel(input.basePath, input.session)}`;
+    body = await pricingPageHtml(input.basePath, input.session);
   } else if (view === "payment-links") {
-    const [links, plans] = await Promise.all([listCoupons(), listPlans()]);
+    const [links, plans, addonRows] = await Promise.all([listCoupons(), listPlans(), listAddons()]);
+    const activeAddons = addonRows.filter((a) => a.active);
     const planById = new Map(plans.map((pl) => [pl.id, pl]));
     const activePlans = plans.filter((pl) => pl.active);
     const origin = (input.publicOrigin || "").replace(/\/$/, "");
     const linkUrl = (code: string) => `${origin}/anekio/pay/${encodeURIComponent(code)}`;
     const discountText = (c: { kind: string; value: number }) => (c.kind === "NONE" ? "No discount" : escapeHtml(couponLabel({ code: "", kind: c.kind, value: c.value })));
-    const priceText = (c: { kind: string; value: number; students: number | null; minimumYearly: number | null; planId: string | null }) => {
+    const priceText = (c: { kind: string; value: number; students: number | null; minimumYearly: number | null; planId: string | null; addonsJson: string }) => {
+      const lines = parseAddons(c.addonsJson);
+      const extra = lines.length ? `<div class="muted small">+ ${money(addonsTotal(lines))} one-time: ${escapeHtml(lines.map(addonLineLabel).join(", "))}</div>` : "";
+      return priceTextBase(c) + extra;
+    };
+    const priceTextBase = (c: { kind: string; value: number; students: number | null; minimumYearly: number | null; planId: string | null }) => {
       const pl = c.planId ? planById.get(c.planId) : null;
       const base = pl || { perStudentMonthly: 5, minimumYearly: 12000, validityMonths: 12 };
       const q = quotePrice(base, c.students || 0, { code: "", kind: c.kind, value: c.value, minimumYearly: c.minimumYearly });
@@ -1110,7 +1204,7 @@ export async function adminPortalHtml(input: {
       return `${planLine}<div class="muted small">${discountText(c)} · school enters student count</div>`;
     };
     const planOptions = activePlans.map((pl) => `<option value="${escapeHtml(pl.id)}" data-rate="${pl.perStudentMonthly}" data-min="${pl.minimumYearly}" data-months="${pl.validityMonths}" data-trial="${pl.trialDays || 0}">${escapeHtml(pl.name)} — ${pl.trialDays > 0 ? `free trial · ${pl.trialDays} days` : `₹${pl.perStudentMonthly}/student/month · ${validityLabel(pl.validityMonths)}`}</option>`).join("");
-    body = `${pageHead("Payment links", "Pick a plan, add a discount if you agreed one, and send the link. The plan sets the price and how long the school stays active — no dates to fill. The public website never shows discounts.")}
+    body = `${PRICING_CSS}${pageHead("Payment links", "Pick a plan, tick any one-time add-ons, add a discount if you agreed one, and send the link. The plan sets the price and how long the school stays active — no dates to fill. The public website never shows discounts.")}
       <section class="panel"><div class="panel-head"><h2>New payment link</h2></div><div class="panel-body">
         <form method="post" action="${input.basePath}/settings/payment-links">${csrfField(input.session)}
           <div class="form-grid">
@@ -1126,6 +1220,15 @@ export async function adminPortalHtml(input: {
             <div class="field" id="pl-value-field"><label id="pl-value-label">Value</label><input name="value" id="pl-value" type="number" min="0.01" step="0.01" placeholder="2"><span class="muted small" id="pl-value-hint"></span></div>
             <div class="field"><label>Can be paid</label><select name="maxUses"><option value="1">Once</option><option value="0">Any number of times</option></select></div>
             <div class="field"><label>Internal note (optional)</label><input name="note" maxlength="200" placeholder="Agreed on call with principal, 1 Nov"></div>
+            <div class="field full" id="pl-addons-field"><label>Add-ons (one-time, optional)</label>${
+              activeAddons.length
+                ? `<div class="pl-addons">${activeAddons
+                    .map(
+                      (a) => `<label class="pl-addon"><input type="checkbox" name="addon_${escapeHtml(a.id)}" value="1" data-amount="${a.amount}" data-unit="${a.perUnit ? 1 : 0}"><span><b>${escapeHtml(a.name)}</b>${a.note ? ` <span class="muted small">${escapeHtml(a.note)}</span>` : ""}</span>${a.perUnit ? `<input class="qty" type="number" min="1" max="500" value="1" name="addonQty_${escapeHtml(a.id)}" aria-label="Quantity">` : ""}<em>${money(a.amount)}${a.perUnit ? " each" : ""}</em></label>`
+                    )
+                    .join("")}</div><span class="muted small">Paid once with this link, on top of the plan. Renewals never charge them again.</span>`
+                : `<span class="muted small">No add-ons yet. Add them in <a href="${baseUrl(input.basePath, { view: "pricing" })}">Billing → Pricing → Add-ons</a>.</span>`
+            }</div>
           </div>
           <p class="muted" id="pl-preview" style="margin:6px 0 0"></p>
           <div class="form-actions"><button class="btn primary" type="submit">Create payment link</button></div>
@@ -1135,7 +1238,8 @@ export async function adminPortalHtml(input: {
           function plan(){var o=pl.options[pl.selectedIndex]||{dataset:{}};return {rate:+o.dataset.rate||0,min:+o.dataset.min||0,months:+o.dataset.months||12,trial:+o.dataset.trial||0};}
           function dur(m){return m%12===0?(m===12?"1 year":(m/12)+" years"):(m===1?"1 month":m+" months");}
           function inr(n){return "₹"+Math.round(n).toLocaleString("en-IN");}
-          function u(){var x=plan();
+          function adds(){var t=0;document.querySelectorAll(".pl-addons input[type=checkbox]").forEach(function(c){if(!c.checked)return;var q=1;if(c.dataset.unit==="1"){var qi=c.parentNode.querySelector(".qty");q=Math.max(1,Math.floor(+(qi&&qi.value)||1));}t+=(+c.dataset.amount||0)*q;});return t;}
+          function u(){var x=plan();var af=document.getElementById("pl-addons-field");if(af)af.style.display=x.trial?"none":"";
             var pu=document.getElementById("pl-purpose"),kf=k.closest(".field"),sf2=st.closest(".field");
             if(x.trial){if(pu.value!=="NEW"){pu.value="NEW";pu.dispatchEvent(new Event("change"));}pu.disabled=true;kf.style.display="none";vf.style.display="none";vi.required=false;sf2.style.display="none";pv.textContent="Free trial for "+x.trial+" days — the school fills its details and clicks “Create my school”. No payment.";return;}
             pu.disabled=false;kf.style.display="";sf2.style.display="";
@@ -1143,8 +1247,9 @@ export async function adminPortalHtml(input: {
             vf.style.display=k.value==="NONE"?"none":"";vi.required=k.value!=="NONE";l.textContent=t[0];h.textContent=t[1];
             var n=Math.floor(+st.value||0),val=+vi.value||0,rate=k.value==="RATE"&&val?val:x.rate,base=Math.max(x.min,n*rate*x.months),tot=base;
             if(k.value==="PERCENT")tot=base-Math.round(base*Math.min(100,val)/100);if(k.value==="AMOUNT")tot=Math.max(0,base-val);if(k.value==="FIXED")tot=val;
-            pv.textContent=(k.value==="FIXED"||n)?"School pays "+inr(tot)+" for "+dur(x.months)+(n?" ("+n+" students)":"")+".":"Valid for "+dur(x.months)+" from payment (or from the end of the current plan on renewals).";}
-          [k,vi,pl,st].forEach(function(e){e.addEventListener("input",u);e.addEventListener("change",u);});u();})();</script>
+            var ad=adds(),adt=ad?" + "+inr(ad)+" one-time add-ons":"";
+            pv.textContent=(k.value==="FIXED"||n)?"School pays "+inr(tot)+" for "+dur(x.months)+(n?" ("+n+" students)":"")+adt+(ad?" = "+inr(tot+ad)+" today":"")+".":"Valid for "+dur(x.months)+" from payment (or from the end of the current plan on renewals)."+(ad?adt.replace(" + ","  Plus ")+".":"");}
+          [k,vi,pl,st].concat([].slice.call(document.querySelectorAll(".pl-addons input"))).forEach(function(e){e.addEventListener("input",u);e.addEventListener("change",u);});u();})();</script>
       </div></section>
       <section class="panel"><div class="panel-head"><h2>All payment links</h2>${badge(`${links.length}`)}</div><div class="panel-body">
         ${

@@ -238,6 +238,11 @@ export async function createTrialSubscription(orgId: string, days?: number) {
   return subscription;
 }
 
+/** Separate paid invoice for one-time add-ons bought with a subscription (GST included, like plans). */
+export async function issueAddonInvoice(orgId: string, amount: number, description: string, actorEmail: string) {
+  return issuePaidInvoice(orgId, amount, "", actorEmail, description);
+}
+
 async function issuePaidInvoice(orgId: string, amount: number, plan: string, actorEmail: string, description = `${plan} subscription`) {
   const taxPercent = 18;
   const subtotal = Math.round(amount / (1 + taxPercent / 100));

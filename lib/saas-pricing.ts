@@ -1,4 +1,5 @@
 import crypto from "node:crypto";
+import { addonLineLabel, addonsFromForm, addonsTotal, parseAddons, type AddonLine } from "./saas-addons";
 import { prisma } from "./prisma";
 import { couponProblem, normaliseCouponCode, quotePrice, type PriceQuote } from "./saas-quote";
 
@@ -154,14 +155,19 @@ export async function findUsableCoupon(rawCode: unknown) {
  * Server-side price for a school. The public site prices from the student count only;
  * special pricing comes only from an admin-made payment link (`link` = its token).
  */
-export async function quoteForSchool(input: { students: unknown; link?: unknown; strict?: boolean }): Promise<PriceQuote & { linkError: string; plan: { id: string; name: string; validityMonths: number } | null }> {
+export async function quoteForSchool(input: { students: unknown; link?: unknown; strict?: boolean }): Promise<
+  PriceQuote & { linkError: string; plan: { id: string; name: string; validityMonths: number } | null; addons: AddonLine[]; addonsTotal: number; grandTotal: number }
+> {
   const pricing = await getSitePricing();
   const { coupon, problem } = await findUsableCoupon(input.link);
   if (problem && input.strict) throw new Error(problem.replace("That coupon code is not valid.", "This payment link is not valid.").replace("coupon", "payment link"));
   // A payment link sells a plan: its price and validity replace the public website price.
   const plan = coupon?.planId ? await prisma.saasPlan.findUnique({ where: { id: coupon.planId } }) : null;
   const quote = quotePrice(plan || pricing, Number(input.students) || 0, coupon);
-  return { ...quote, linkError: problem, plan: plan ? { id: plan.id, name: plan.name, validityMonths: plan.validityMonths } : null };
+  // One-time add-ons on the link are paid on top of the plan; `total` stays the plan price (what renewals charge).
+  const addons = parseAddons(coupon?.addonsJson);
+  const extra = addonsTotal(addons);
+  return { ...quote, linkError: problem, plan: plan ? { id: plan.id, name: plan.name, validityMonths: plan.validityMonths } : null, addons, addonsTotal: extra, grandTotal: quote.total + extra };
 }
 
 /* ---------------- Plans ---------------- */
@@ -252,13 +258,15 @@ export async function createPaymentLink(input: Record<string, unknown>, actorEma
     if (!studentsFinal && kind !== "FIXED") throw new Error("Enter the student count for this renewal.");
   }
   if (!schoolName) throw new Error("Enter the school this link is for.");
+  // A free trial is free: add-ons go on a paid link.
+  const addons = trial ? [] : await addonsFromForm(input);
   let code = linkToken();
   while (await prisma.saasCoupon.findUnique({ where: { code } })) code = linkToken();
   const row = await prisma.saasCoupon.create({
-    data: { code, kind, value, minimumYearly, maxUses, validUntil, schoolName, students: studentsFinal, purpose, orgId, planId: plan.id, note: String(input.note ?? "").slice(0, 200), createdBy: actorEmail },
+    data: { code, kind, value, minimumYearly, maxUses, validUntil, schoolName, students: studentsFinal, purpose, orgId, planId: plan.id, addonsJson: JSON.stringify(addons), note: String(input.note ?? "").slice(0, 200), createdBy: actorEmail },
   });
   await prisma.saasAuditEvent.create({
-    data: { actorEmail, action: "PAYMENT_LINK_CREATED", entityType: "PAYMENT_LINK", entityId: row.id, detail: `${purpose === "RENEWAL" ? "Renewal" : "New school"} · ${schoolName} · ${plan.name} · ${kind} ${value}${studentsFinal ? ` · ${studentsFinal} students` : ""}` },
+    data: { actorEmail, action: "PAYMENT_LINK_CREATED", entityType: "PAYMENT_LINK", entityId: row.id, detail: `${purpose === "RENEWAL" ? "Renewal" : "New school"} · ${schoolName} · ${plan.name} · ${kind} ${value}${studentsFinal ? ` · ${studentsFinal} students` : ""}${addons.length ? ` · add-ons: ${addons.map(addonLineLabel).join(", ")}` : ""}` },
   });
   return row;
 }

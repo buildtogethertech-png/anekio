@@ -5,6 +5,7 @@
  * can change it, and the public website never shows coupon codes.
  */
 import { marketingCss, marketingHead } from "./anekio-marketing";
+import { addonLineLabel, addonsTotal, parseAddons } from "./saas-addons";
 import { getPaymentLink, getSitePricing } from "./saas-pricing";
 import { quotePrice, validityLabel } from "./saas-quote";
 import { prisma } from "./prisma";
@@ -185,6 +186,12 @@ export async function paymentLinkHtml(token: string, message = "", values: Recor
   const fixed = link.kind === "FIXED";
   const students = locked || Number(values.studentCount) || 0;
   const q = quotePrice(sell, students, link);
+  // One-time add-ons (onboarding charge, devices…) are paid today on top of the plan.
+  const addons = trial ? [] : parseAddons(link.addonsJson);
+  const extra = addonsTotal(addons);
+  const grand = q.total + extra;
+  const addonItems = (cls: string) =>
+    addons.map((a) => `<li${cls ? ` class="${cls}"` : ""}><div>${cls ? "<b>" : ""}${esc(addonLineLabel(a))}${cls ? "</b>" : ""}<span>One-time${a.qty > 1 ? ` · ₹${a.amount.toLocaleString("en-IN")} each` : ""}</span></div><em>${inr(a.amount * a.qty)}</em></li>`).join("");
   const rateShown = link.kind === "RATE" ? link.value : sell.perStudentMonthly;
   const known = Boolean(fixed || students);
   const v = (k: string) => esc(values[k] ?? (k === "schoolName" ? link.schoolName : ""));
@@ -195,7 +202,7 @@ export async function paymentLinkHtml(token: string, message = "", values: Recor
       ? `${students ? `${students.toLocaleString("en-IN")} students × ` : ""}₹${rateShown} per student / month × ${months}`
       : `${students ? `${students.toLocaleString("en-IN")} students × ` : ""}₹${rateShown} per student / month × ${months}${q.discount ? ` − ₹${q.discount.toLocaleString("en-IN")} discount` : ""}`;
   const mobLine = trial ? `All features · no payment needed` : fixed ? `${dur} · agreed price` : `${students ? `${students.toLocaleString("en-IN")} students · ` : ""}₹${rateShown}/student/month · ${dur}`;
-  const amountHtml = trial ? `Free<small>for ${trialDays} days</small>` : known ? `${inr(q.total)}<small>for ${dur}</small>` : `<span class="co-wait">Enter your student count</span>`;
+  const amountHtml = trial ? `Free<small>for ${trialDays} days</small>` : known ? `${inr(grand)}<small>${extra ? "due today" : `for ${dur}`}</small>` : `<span class="co-wait">Enter your student count</span>`;
   const studentField = trial || locked || fixed ? "" : `<label>Number of students<input id="co-students" name="studentCount" type="number" min="1" required inputmode="numeric" value="${students || ""}" placeholder="e.g. 500"></label>`;
   const gstOpen = values.gstin ? " open" : "";
   const body = `<main class="co">
@@ -212,10 +219,11 @@ export async function paymentLinkHtml(token: string, message = "", values: Recor
       <ul class="co-items">
         <li class="co-item"><div><b>${plan}</b><span id="co-detail">${trial ? "Admissions, fees, attendance, exams, routine and notices" : esc(itemDetail)}</span></div><em id="co-line">${trial ? "Free" : known ? inr(q.total) : "—"}</em></li>
         <li class="co-item"><div><b>${trial ? "Trial period" : renewal ? "Renewal period" : "Subscription period"}</b><span>${esc(periodNote)}</span></div><em>${esc(periodText)}</em></li>
-        ${renewal ? "" : `<li class="co-item"><div><b>Setup and onboarding</b><span>School setup, data import and staff training</span></div><em>Included</em></li>`}
+        ${addonItems("co-item")}
+        ${renewal || extra ? "" : `<li class="co-item"><div><b>Setup and onboarding</b><span>School setup, data import and staff training</span></div><em>Included</em></li>`}
         <li class="co-item"><div><b>Parent and teacher Android app</b><span>Unlimited parents and staff</span></div><em>Included</em></li>
       </ul>
-      <div class="co-total"><span>${trial ? "To pay" : "Total due today"}</span><span id="co-total">${trial ? "₹0" : known ? inr(q.total) : "—"}</span></div>
+      <div class="co-total"><span>${trial ? "To pay" : "Total due today"}</span><span id="co-total">${trial ? "₹0" : known ? inr(grand) : "—"}</span></div>
       <p class="co-note" id="co-note">${trial ? "No card or payment details needed." : `${!fixed && known && q.usedMinimum ? `Minimum ${inr(q.minimumYearly)} a year applies. ` : ""}GST, if applicable, is added at payment.`}</p>
       <div class="co-foot"><span>Sold by Anekio</span><a href="/privacy">Privacy</a><a href="mailto:support@anekio.com">support@anekio.com</a></div>
     </div></section>
@@ -239,14 +247,15 @@ export async function paymentLinkHtml(token: string, message = "", values: Recor
         <label>State<select name="state" required autocomplete="address-level1"><option value="">Select</option>${STATES.map((st) => `<option${values.state === st ? " selected" : ""}>${st}</option>`).join("")}</select></label></div>
         `}
         ${renewal ? "" : `<details class="co-gst"${gstOpen}><summary>+ Add GSTIN for a GST invoice</summary><label>GSTIN<input name="gstin" maxlength="15" value="${v("gstin")}" placeholder="29ABCDE1234F1Z5" style="text-transform:uppercase"></label></details>`}
-        <div class="co-paybar"><button class="co-btn" type="submit" id="co-btn">${trial ? "" : LOCK}<span id="co-btn-text">${trial ? "Create my school" : known ? `Pay ${inr(q.total)}` : "Continue to payment"}</span></button><p class="co-by">${trial ? "No card or payment needed" : "Payments processed by <b>Razorpay</b>"}</p></div>
+        <div class="co-paybar"><button class="co-btn" type="submit" id="co-btn">${trial ? "" : LOCK}<span id="co-btn-text">${trial ? "Create my school" : known ? `Pay ${inr(grand)}` : "Continue to payment"}</span></button><p class="co-by">${trial ? "No card or payment needed" : "Payments processed by <b>Razorpay</b>"}</p></div>
         ${trial ? "" : `<div class="co-methods" aria-label="Payment methods"><span>UPI</span><span>RuPay</span><span>VISA</span><span>Mastercard</span><span>Net banking</span></div>`}
         <details class="co-mdetails"><summary>What's included</summary><ul>
           <li><div>${plan}<span id="co-mdetail">${trial ? "All features" : esc(itemDetail)}</span></div><em id="co-mline">${trial ? "Free" : known ? inr(q.total) : "—"}</em></li>
           <li><div>${trial ? "Trial period" : renewal ? "Renewal period" : "Subscription period"}<span>${esc(periodNote)}</span></div><em>${esc(periodText)}</em></li>
-          ${renewal ? "" : `<li><div>Setup and onboarding<span>School setup, data import and staff training</span></div><em>Included</em></li>`}
+          ${addonItems("")}
+          ${renewal || extra ? "" : `<li><div>Setup and onboarding<span>School setup, data import and staff training</span></div><em>Included</em></li>`}
           <li><div>Parent and teacher Android app<span>Unlimited parents and staff</span></div><em>Included</em></li>
-          <li><div><b>${trial ? "To pay" : "Total due today"}</b><span>${trial ? "No payment needed" : "GST, if applicable, is added at payment"}</span></div><em id="co-mtotal">${trial ? "₹0" : known ? inr(q.total) : "—"}</em></li>
+          <li><div><b>${trial ? "To pay" : "Total due today"}</b><span>${trial ? "No payment needed" : "GST, if applicable, is added at payment"}</span></div><em id="co-mtotal">${trial ? "₹0" : known ? inr(grand) : "—"}</em></li>
         </ul></details>
         <div class="co-mfoot"><span>Sold by Anekio</span><a href="/privacy">Privacy</a><a href="mailto:support@anekio.com">support@anekio.com</a></div>
       </form>
@@ -352,14 +361,14 @@ export async function paymentLinkHtml(token: string, message = "", values: Recor
       fetch("/api/saas/paylink-quote", { method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" }, body: JSON.stringify({ link: token, students: n }) })
         .then(function (r) { return r.json(); }).then(function (out) {
           if (s !== seq || !out || !out.ok) return;
-          var q = out.quote, k = n.toLocaleString("en-IN");
-          set("co-amount", inr(q.total) + "<small>for ${dur}</small>");
-          set("co-line", inr(q.total)); set("co-total", inr(q.total)); set("co-mline", inr(q.total)); set("co-mtotal", inr(q.total));
+          var q = out.quote, k = n.toLocaleString("en-IN"), g = q.grandTotal || q.total;
+          set("co-amount", inr(g) + (q.addonsTotal ? "<small>due today</small>" : "<small>for ${dur}</small>"));
+          set("co-line", inr(q.total)); set("co-total", inr(g)); set("co-mline", inr(q.total)); set("co-mtotal", inr(g));
           var line = k + " students × ₹" + rate + " per student / month × ${months}";
           set("co-mdetail", line); set("co-detail", line);
           set("co-mob", k + " students · ₹" + rate + "/student/month · ${dur}");
           set("co-note", (q.usedMinimum ? "Minimum " + inr(q.minimumYearly) + " a year applies. " : "") + "GST, if applicable, is added at payment.");
-          text.textContent = idle = "Pay " + inr(q.total);
+          text.textContent = idle = "Pay " + inr(g);
         }).catch(function () {});
     }
     input.addEventListener("input", function () { clearTimeout(t); t = setTimeout(refresh, 250); });

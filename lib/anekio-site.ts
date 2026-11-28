@@ -1,10 +1,11 @@
 import Razorpay from "razorpay";
+import { addonLineLabel, addonsTotal, parseAddons, type AddonLine } from "./saas-addons";
 import bcrypt from "bcryptjs";
 import crypto from "node:crypto";
 import { prisma } from "./prisma";
 import { normalizeMobile } from "./phone";
 import { roleIdBySlug } from "./roles";
-import { captureWebsiteLead, createDemo, createTrialSubscription, ensureOnboardingTasks, fulfillPaidSubscription, fulfillSeatUpgrade, planPeriodMonths, startOnboarding } from "./saas-crm";
+import { captureWebsiteLead, createDemo, createTrialSubscription, ensureOnboardingTasks, fulfillPaidSubscription, fulfillSeatUpgrade, issueAddonInvoice, planPeriodMonths, startOnboarding } from "./saas-crm";
 import { getPaymentLink, getSitePricing, markCouponUsed, quoteForSchool } from "./saas-pricing";
 import { quotePrice, validityLabel } from "./saas-quote";
 import { marketingBottom, marketingCss, marketingHead, marketingScript, marketingTop } from "./anekio-marketing";
@@ -1233,7 +1234,11 @@ export async function createSaasRazorpayOrder(input: EnquiryInput & { orgId?: un
     lockedRenewal && known
       ? await renewalQuoteForOrg(known)
       : await quoteForSchool({ students, link: linkToken, strict: Boolean(linkToken) });
-  if (quote.total < 1) throw new Error("This plan has no amount to pay. Please contact us at support@anekio.com to activate it.");
+  // One-time add-ons on a payment link are paid now on top of the plan; the plan price alone is kept for renewals.
+  const addonLines = "addons" in quote ? (quote.addons as AddonLine[]) : [];
+  const addonsAmount = addonsTotal(addonLines);
+  const payTotal = quote.total + addonsAmount;
+  if (payTotal < 1) throw new Error("This plan has no amount to pay. Please contact us at support@anekio.com to activate it.");
   const org = known
     ? await prisma.saasOrg.update({
         where: { id: known.id },
@@ -1260,7 +1265,7 @@ export async function createSaasRazorpayOrder(input: EnquiryInput & { orgId?: un
   const renewal = Boolean(known);
   const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
   const order = await razorpay.orders.create({
-    amount: quote.total * 100,
+    amount: payTotal * 100,
     currency: "INR",
     receipt: org.id.slice(0, 40),
     notes: {
@@ -1274,22 +1279,25 @@ export async function createSaasRazorpayOrder(input: EnquiryInput & { orgId?: un
     },
   });
   const couponNote = paymentLink?.link ? ` · payment link ${paymentLink.link.code}${quote.plan ? ` · ${quote.plan.name} (${quote.plan.validityMonths} months)` : ""} · ${quote.coupon?.label || ""}` : "";
+  const addonNote = addonLines.length ? ` · add-ons ₹${addonsAmount}: ${addonLines.map(addonLineLabel).join(", ")}` : "";
   await prisma.saasPayment.create({
     data: {
       orgId: org.id,
-      amount: quote.total,
+      amount: payTotal,
+      addonsJson: JSON.stringify(addonLines),
+      addonsTotal: addonsAmount,
       orderId: order.id,
       status: "CREATED",
       couponCode: paymentLink?.link?.code || "",
       studentCount: students,
-      notes: `${renewal ? "Renewal" : "Subscription"} order · ${students} students${couponNote}`,
+      notes: `${renewal ? "Renewal" : "Subscription"} order · ${students} students${couponNote}${addonNote}`,
     },
   });
   return {
     keyId,
     orderId: order.id,
-    amount: quote.total,
-    amountPaise: quote.total * 100,
+    amount: payTotal,
+    amountPaise: payTotal * 100,
     org,
     renewal,
     planName: quote.plan?.name || pricing.planName,
@@ -1521,7 +1529,9 @@ export async function verifySaasRazorpayPayment(input: Record<string, unknown>) 
         status: "PAID",
         couponCode: ordered?.couponCode || "",
         studentCount: ordered?.studentCount ?? null,
-        notes: `Secure checkout verified${ordered?.couponCode ? ` · coupon ${ordered.couponCode}` : ""}`,
+        addonsJson: ordered?.addonsJson || "[]",
+        addonsTotal: ordered?.addonsTotal || 0,
+        notes: `Secure checkout verified${ordered?.couponCode ? ` · coupon ${ordered.couponCode}` : ""}${ordered?.addonsTotal ? ` · add-ons ₹${ordered.addonsTotal}` : ""}`,
         paidAt: new Date(),
       },
     });
@@ -1537,10 +1547,12 @@ export async function verifySaasRazorpayPayment(input: Record<string, unknown>) 
   // A payment made through an admin link buys that link's plan (name + validity).
   const linkRow = ordered?.couponCode ? await prisma.saasCoupon.findUnique({ where: { code: ordered.couponCode } }) : null;
   const linkPlan = linkRow?.planId ? await prisma.saasPlan.findUnique({ where: { id: linkRow.planId } }) : null;
+  // Add-ons were paid once on top of the plan: the plan price (kept for renewals) excludes them, and they get their own invoice.
+  const addonsPaid = Math.min(amount, ordered?.addonsTotal || 0);
   if (!existing) {
     await fulfillPaidSubscription({
       orgId,
-      amount,
+      amount: amount - addonsPaid,
       // A renewal without a link buys another period of the school's current plan.
       validityMonths: linkPlan?.validityMonths || (await planPeriodMonths(orgId)),
       plan: linkPlan?.name || pricing.planName,
@@ -1548,6 +1560,10 @@ export async function verifySaasRazorpayPayment(input: Record<string, unknown>) 
       actorEmail: "razorpay",
       paymentId: razorpayPaymentId,
     });
+    if (addonsPaid > 0) {
+      const lines = parseAddons(ordered?.addonsJson);
+      await issueAddonInvoice(orgId, addonsPaid, `One-time: ${lines.map(addonLineLabel).join(", ") || "add-ons"}`, "razorpay");
+    }
   }
   return { ok: true, alreadyProcessed: Boolean(existing) };
 }
