@@ -380,52 +380,121 @@ function healthSkippedPanel(basePath: string, session: SaasAdminSession, skipped
     .join("")}</section>`;
 }
 
-function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: Awaited<ReturnType<typeof healthOverview>>) {
-  const all = data.schools.flatMap((s) => s.calls);
-  const open = all.filter((c) => !c.snoozed).sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1));
-  const done = all.filter((c) => c.snoozed);
-  const reds = open.filter((c) => c.tone === "red").length;
-  const cards = data.schools
-    .map((s) => {
-      const pending = s.calls.filter((c) => !c.snoozed).length;
-      const y = s.trend[0];
-      const meters = !s.liveFrom
-        ? ""
-        : s.liveFrom === data.today
-          ? meter("Teachers aaj aaye", s.teachersToday, s.teachers.length)
-          : y
-            ? `${meter("Teachers ne kaam kiya (kal)", y.teachersActive, y.teachersTotal)}${meter("Attendance lagi (kal)", y.classesMarked, y.classesTotal)}`
-            : "";
-      return `<a class="h-card" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">
-        <div class="h-card-head"><strong>${escapeHtml(s.name)}</strong>${healthPill(s.tone)}</div>
-        <div class="h-score">${scoreRing(s.score)}<div class="h-score-side"><div class="h-meta">${s.score ? `Health score${s.score.loss ? ` · sabse kam: ${escapeHtml(s.score.loss)}` : ""}` : s.liveFrom ? "Score 2 school-din baad" : "Abhi live nahi hua"}</div>${scoreDelta(s.score)}${meter("Setup", s.setup.value, 100)}</div></div>
-        ${meters}
-        ${s.summary.length ? `<div class="h-notes">${s.summary.map((x) => `<span class="h-note">${escapeHtml(x)}</span>`).join("")}</div>` : ""}
-        <div class="h-card-foot">${pending ? `<span>${pending} call baaki</span>` : `<span>Koi call baaki nahi</span>`}<span style="color:var(--brand);font-weight:800">Dekho →</span></div>
-      </a>`;
-    })
-    .join("");
-  const weekday = new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
-  return `${HEALTH_CSS}<div class="h-wrap">
-    <div class="h-top"><div><h1>Health</h1><p>Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain.</p></div><span class="h-date">${escapeHtml(weekday)}</span></div>
-    <div class="h-kpis">
-      <div class="h-kpi"><i>🏫</i><div><b>${data.schools.length}</b><span>Schools${(() => {
-        const scored = data.schools.filter((s) => s.score);
-        return scored.length ? ` · avg ${Math.round(scored.reduce((t, s) => t + s.score!.value, 0) / scored.length)}%` : "";
-      })()}</span></div></div>
-      <div class="h-kpi red"><i>📞</i><div><b>${reds}</b><span>Zaroori calls</span></div></div>
-      <div class="h-kpi amber"><i>👀</i><div><b>${open.length - reds}</b><span>Dhyan do</span></div></div>
-      <div class="h-kpi green"><i>✓</i><div><b>${done.length}</b><span>Call ho chuki (7 din)</span></div></div>
-    </div>
-    ${data.schools.length ? `<div class="h-cards">${cards}</div>` : `<section class="h-panel"><div class="h-empty"><b>🏫</b>Jin schools me teachers hain aur pichhle 30 din me use hua, wo yahan dikhenge.</div></section>`}
-    ${healthCallsPanel(basePath, session, "Aaj call karo", open, true, "Aaj kisi ko call karne ki zaroorat nahi.")}
-    ${done.length ? healthCallsPanel(basePath, session, "Call ho chuki (7 din)", done, true, "") : ""}
-    ${healthFixesPanel(data.schools.flatMap((s) => s.fixes), true)}
-    ${healthSkippedPanel(basePath, session, data.skipped)}
+const HEALTH_CSS2 = `<style>
+.h-tabs{display:inline-flex;gap:4px;background:#eef0f4;border-radius:12px;padding:4px}
+.h-tabs a{display:inline-flex;align-items:center;gap:8px;padding:8px 14px;border-radius:9px;font-weight:750;font-size:13.5px;color:#475467}
+.h-tabs a.on{background:#fff;color:var(--ink);box-shadow:0 1px 3px rgba(16,24,40,.12)}
+.h-tabs a span{font-size:11.5px;font-weight:800;border-radius:999px;padding:1px 7px;background:#dfe3ea;color:#344054}.h-tabs a.on span{background:#eef2ff;color:#3730a3}
+.h-steps{display:flex;gap:3px;margin-top:2px}.h-steps b{flex:1;height:6px;border-radius:3px;background:#eef0f4}.h-steps b.on{background:var(--green)}.h-steps b.man{background:#7c3aed}
+.h-todo{display:grid;gap:4px;margin:0;padding:0;list-style:none}.h-todo li{display:flex;gap:8px;align-items:center;font-size:12.5px;color:#475467}.h-todo li:before{content:"";width:6px;height:6px;border-radius:50%;background:#f79009;flex:none}
+.h-golive{display:flex;gap:8px;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding-top:10px}
+.h-golive form{margin:0}.h-btn.go{background:var(--green);border-color:var(--green);color:#fff}.h-btn.go:hover{background:#05603a}
+.h-check{display:grid;grid-template-columns:28px 1fr auto;gap:12px;align-items:center;padding:12px 18px;border-top:1px solid var(--line)}.h-check:first-of-type{border-top:0}
+.h-check>i{font-style:normal;width:28px;height:28px;border-radius:9px;display:grid;place-items:center;font-size:13px;font-weight:800;background:#f2f4f7;color:#98a2b3}
+.h-check.done>i{background:var(--greenbg);color:var(--green)}.h-check.man>i{background:#f5f3ff;color:#7c3aed}
+.h-check strong{display:block;font-size:14px}.h-check small{display:block;font-size:12px;color:var(--muted);margin-top:2px}
+.h-src{font-size:10.5px;font-weight:800;border-radius:6px;padding:2px 6px;margin-left:6px;vertical-align:1px}.h-src.auto{background:#ecfdf3;color:var(--green)}.h-src.manual{background:#f5f3ff;color:#6d28d9}.h-src.wait{background:#fffaeb;color:var(--amber)}
+.h-check form{margin:0}
+.h-ob-hero{display:flex;gap:18px;align-items:center;flex-wrap:wrap}
+.h-ob-hero .h-score-side{min-width:220px}
+</style>`;
+
+function goLiveForm(basePath: string, session: SaasAdminSession, s: SchoolHealth, label = "🚀 Live karo") {
+  const pending = s.onboarding.items.filter((i) => !i.done).map((i) => i.label);
+  const warn = s.onboarding.percent < 80 ? `Onboarding sirf ${s.onboarding.percent}% hua hai. Baaki: ${pending.slice(0, 5).join(", ")}. Phir bhi Live karein?` : "";
+  return `<form method="post" action="${basePath}/health/stage"${warn ? ` onsubmit="return confirm(${escapeHtml(JSON.stringify(warn))})"` : ""}>${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(s.orgId)}"><input type="hidden" name="stage" value="LIVE"><button class="h-btn go">${escapeHtml(label)}</button></form>`;
+}
+
+function onboardingSteps(s: SchoolHealth) {
+  return `<div class="h-steps" title="${s.onboarding.items.filter((i) => i.done).length}/${s.onboarding.items.length} steps">${s.onboarding.items.map((i) => `<b class="${i.done ? (i.source === "manual" ? "man" : "on") : ""}"></b>`).join("")}</div>`;
+}
+
+function onboardingRing(percent: number, big = false) {
+  return `<div class="h-ring${big ? " big" : ""}" style="--p:${percent};--c:${percent >= 80 ? "var(--green)" : percent >= 50 ? "#f79009" : "var(--brand)"}"><div>${percent}</div></div>`;
+}
+
+function onboardingCard(basePath: string, session: SaasAdminSession, s: SchoolHealth) {
+  const pending = s.onboarding.items.filter((i) => !i.done);
+  const pendingCalls = s.calls.filter((c) => !c.snoozed).length;
+  return `<div class="h-card">
+    <a class="h-card-head" href="${baseUrl(basePath, { view: "health", id: s.orgId })}"><strong>${escapeHtml(s.name)}</strong>${healthPill(s.tone, s.tone === "red" ? "Atka hua" : s.tone === "green" ? "Taiyar" : "Chal raha")}</a>
+    <a class="h-score" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">${onboardingRing(s.onboarding.percent)}<div class="h-score-side"><div class="h-meta">Onboarding · ${s.onboarding.days} din se</div>${onboardingSteps(s)}<div class="h-meta">${s.onboarding.items.filter((i) => i.done).length}/${s.onboarding.items.length} steps ho gaye</div></div></a>
+    ${pending.length ? `<ul class="h-todo">${pending.slice(0, 3).map((i) => `<li>${escapeHtml(i.label)}</li>`).join("")}${pending.length > 3 ? `<li>+${pending.length - 3} aur</li>` : ""}</ul>` : `<div class="h-meta">Saare steps ho gaye. Live karne ka time!</div>`}
+    <div class="h-golive"><span class="small muted">${pendingCalls ? `${pendingCalls} call baaki` : "Koi call baaki nahi"}</span>${goLiveForm(basePath, session, s)}</div>
   </div>`;
 }
 
+function liveCard(basePath: string, s: SchoolHealth, today: string) {
+  const pending = s.calls.filter((c) => !c.snoozed).length;
+  const y = s.trend[0];
+  const meters = s.liveFrom === today ? meter("Teachers aaj aaye", s.teachersToday, s.teachers.length) : y ? `${meter("Teachers ne kaam kiya (kal)", y.teachersActive, y.teachersTotal)}${meter("Attendance lagi (kal)", y.classesMarked, y.classesTotal)}` : "";
+  return `<a class="h-card" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">
+    <div class="h-card-head"><strong>${escapeHtml(s.name)}</strong>${!s.score && s.tone === "green" ? healthPill("gray", "Naya live") : healthPill(s.tone)}</div>
+    <div class="h-score">${scoreRing(s.score)}<div class="h-score-side"><div class="h-meta">${s.score ? `Health score${s.score.loss ? ` · sabse kam: ${escapeHtml(s.score.loss)}` : ""}` : "Naya live: score 2 school-din baad"}</div>${scoreDelta(s.score)}${meter("Setup", s.setup.value, 100)}</div></div>
+    ${meters}
+    ${s.summary.length ? `<div class="h-notes">${s.summary.map((x) => `<span class="h-note">${escapeHtml(x)}</span>`).join("")}</div>` : ""}
+    <div class="h-card-foot">${pending ? `<span>${pending} call baaki</span>` : `<span>Koi call baaki nahi</span>`}<span style="color:var(--brand);font-weight:800">Dekho →</span></div>
+  </a>`;
+}
+
+function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: Awaited<ReturnType<typeof healthOverview>>, tab: string) {
+  const onboardingSchools = data.schools.filter((s) => s.stage.stage === "ONBOARDING");
+  const liveSchools = data.schools.filter((s) => s.stage.stage === "LIVE");
+  const isOnboarding = tab === "onboarding";
+  const schools = isOnboarding ? onboardingSchools : liveSchools;
+  const all = schools.flatMap((s) => s.calls);
+  const open = all.filter((c) => !c.snoozed).sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1));
+  const done = all.filter((c) => c.snoozed);
+  const reds = open.filter((c) => c.tone === "red").length;
+  const weekday = new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+  const tabs = `<nav class="h-tabs"><a class="${isOnboarding ? "" : "on"}" href="${baseUrl(basePath, { view: "health" })}">🟢 Live <span>${liveSchools.length}</span></a><a class="${isOnboarding ? "on" : ""}" href="${baseUrl(basePath, { view: "health", tab: "onboarding" })}">🚀 Onboarding <span>${onboardingSchools.length}</span></a></nav>`;
+  const avg = (xs: number[]) => (xs.length ? Math.round(xs.reduce((t, x) => t + x, 0) / xs.length) : 0);
+  const kpis = isOnboarding
+    ? `<div class="h-kpi"><i>🚀</i><div><b>${onboardingSchools.length}</b><span>Onboarding · avg ${avg(onboardingSchools.map((s) => s.onboarding.percent))}%</span></div></div>
+      <div class="h-kpi green"><i>✓</i><div><b>${onboardingSchools.filter((s) => s.onboarding.percent >= 80).length}</b><span>Live ke liye taiyar (80%+)</span></div></div>
+      <div class="h-kpi red"><i>⏳</i><div><b>${onboardingSchools.filter((s) => s.tone === "red").length}</b><span>14+ din se atke</span></div></div>
+      <div class="h-kpi amber"><i>📞</i><div><b>${open.length}</b><span>Call baaki</span></div></div>`
+    : `<div class="h-kpi"><i>🏫</i><div><b>${liveSchools.length}</b><span>Live schools${liveSchools.some((s) => s.score) ? ` · avg ${avg(liveSchools.filter((s) => s.score).map((s) => s.score!.value))}%` : ""}</span></div></div>
+      <div class="h-kpi red"><i>📞</i><div><b>${reds}</b><span>Zaroori calls</span></div></div>
+      <div class="h-kpi amber"><i>👀</i><div><b>${open.length - reds}</b><span>Dhyan do</span></div></div>
+      <div class="h-kpi green"><i>✓</i><div><b>${done.length}</b><span>Call ho chuki (7 din)</span></div></div>`;
+  const cards = schools.map((s) => (isOnboarding ? onboardingCard(basePath, session, s) : liveCard(basePath, s, data.today))).join("");
+  const emptyText = isOnboarding ? "Koi school onboarding me nahi. Naye school ke page par \"Wapas onboarding me\" se yahan la sakte ho." : "Abhi koi school live nahi. Onboarding tab se \"Live karo\" dabao.";
+  const sync = isOnboarding
+    ? `<form method="post" action="${basePath}/health/sync">${csrfField(session)}<button class="h-btn">↻ Abhi check karo</button></form>`
+    : "";
+  return `${HEALTH_CSS}${HEALTH_CSS2}<div class="h-wrap">
+    <div class="h-top"><div><h1>Health</h1><p>${isOnboarding ? "Setup kitna hua, kya baaki hai. Checklist har raat 4 baje data se apne aap bharti hai." : "Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain."}</p></div><div class="actions" style="align-items:center">${sync}<span class="h-date">${escapeHtml(weekday)}</span></div></div>
+    ${tabs}
+    <div class="h-kpis">${kpis}</div>
+    ${schools.length ? `<div class="h-cards">${cards}</div>` : `<section class="h-panel"><div class="h-empty"><b>${isOnboarding ? "🚀" : "🏫"}</b>${escapeHtml(emptyText)}</div></section>`}
+    ${healthCallsPanel(basePath, session, isOnboarding ? "Onboarding calls" : "Aaj call karo", open, true, isOnboarding ? "Koi onboarding call baaki nahi." : "Aaj kisi ko call karne ki zaroorat nahi.")}
+    ${done.length ? healthCallsPanel(basePath, session, "Call ho chuki (7 din)", done, true, "") : ""}
+    ${healthFixesPanel(schools.flatMap((s) => s.fixes), true)}
+    ${isOnboarding ? "" : healthSkippedPanel(basePath, session, data.skipped)}
+  </div>`;
+}
+
+function onboardingChecklist(basePath: string, session: SaasAdminSession, s: SchoolHealth) {
+  const rows = s.onboarding.items
+    .map((i) => {
+      const cls = i.done ? (i.source === "manual" ? "done man" : "done") : "";
+      const src = i.done
+        ? `<span class="h-src ${i.source}">${i.source === "manual" ? "✋ haath se" : "🤖 auto"}${i.doneAt ? ` · ${escapeHtml(dateLabel(i.doneAt))}` : ""}</span>`
+        : i.auto && i.pass
+          ? `<span class="h-src wait">Data me ho gaya · raat ko tick hoga</span>`
+          : i.auto
+            ? ""
+            : `<span class="h-src manual">✋ manual step</span>`;
+      const action = `<form method="post" action="${basePath}/health/step">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(s.orgId)}"><input type="hidden" name="key" value="${escapeHtml(i.key)}"><input type="hidden" name="done" value="${i.done ? "0" : "1"}"><button class="h-btn${i.done ? " ghost" : ""}">${i.done ? "Undo" : "✓ Ho gaya"}</button></form>`;
+      return `<div class="h-check ${cls}"><i>${i.done ? "✓" : ""}</i><div><strong>${escapeHtml(i.label)}${src}</strong><small>${escapeHtml(i.hint)}</small></div>${action}</div>`;
+    })
+    .join("");
+  return `<section class="h-panel"><div class="h-panel-head"><h2>Onboarding checklist</h2><form method="post" action="${basePath}/health/sync">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(s.orgId)}"><button class="h-btn ghost">↻ Abhi check karo</button></form></div>${rows}</section>`;
+}
+
 function healthDetailHtml(basePath: string, session: SaasAdminSession, s: SchoolHealth, today: string) {
+  const onboardingStage = s.stage.stage === "ONBOARDING";
   const y = s.trend[0];
   const days = [...s.trend].reverse();
   const chart = days.length
@@ -436,7 +505,7 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
           return `<div class="h-col" title="${escapeHtml(dateLabel(d.day))}: teachers ${d.teachersActive}/${d.teachersTotal}, classes ${d.classesMarked}/${d.classesTotal}"><div class="h-bars"><b style="height:${t}%"></b><b class="att" style="height:${c}%"></b></div><span>${escapeHtml(d.day.slice(8))}</span></div>`;
         })
         .join("")}</div><div class="h-legend"><span><i></i>Teachers ka kaam</span><span><i class="att"></i>Attendance lagi</span></div>`
-    : `<div class="h-empty">School abhi live nahi hua</div>`;
+    : `<div class="h-empty">${onboardingStage ? "Live hone ke baad yahan roz ka kaam dikhega" : "Naya live: 2 school-din baad dikhega"}</div>`;
   const teachers = s.teachers
     .map((t) => {
       const unmarked = t.unmarkedLastDay.length ? `<span class="h-pill amber">${escapeHtml(t.unmarkedLastDay.join(", "))}</span>` : `<span class="muted">—</span>`;
@@ -464,39 +533,57 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
     .join("");
   const features = s.features.map((f) => `<div class="h-feat ${f.used ? "" : "off"}"><i>${f.used ? "✓" : "–"}</i>${escapeHtml(f.label)}</div>`).join("");
   const used = s.features.filter((f) => f.used).length;
-  const pill = s.skip ? healthPill("gray", s.skip.label) : healthPill(s.tone);
-  const stats = [
-    s.liveFrom ? (s.liveFrom === today ? ["Live", "Aaj se"] : ["Live since", dateLabel(s.liveFrom)]) : ["Live", "Abhi nahi"],
-    y ? ["Teachers ne kaam kiya (kal)", `${y.teachersActive}/${y.teachersTotal}`] : ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
-    y ? ["Attendance lagi (kal)", `${y.classesMarked}/${y.classesTotal}`] : ["Classes", "—"],
-    ["Aakhri fees entry", s.lastFeeDay ? daysAgoLabel(s.lastFeeDay, today) : "Kabhi nahi"],
-  ];
-  return `${HEALTH_CSS}<div class="h-wrap">
-    <div class="h-head">
-      <div class="h-head-top">
-        <div><a class="h-back" href="${baseUrl(basePath, { view: "health" })}">← Saare schools</a><h1>${escapeHtml(s.name)}</h1>${pill}</div>
-        ${s.skip ? "" : healthSkipMenu(basePath, session, s.orgId)}
-      </div>
-      ${s.skip ? `<div class="h-banner"><span>🧪 <strong>${escapeHtml(s.skip.label)}</strong>: Health is school ko check nahi karta <span class="muted small">(${escapeHtml(s.skip.by)}, ${escapeHtml(dateLabel(s.skip.at))})</span></span>${healthSkipForm(basePath, session, s.orgId, "", "Wapas Health me lao", true)}</div>` : ""}
-      <div class="detail-stats">${stats.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("")}</div>
-    </div>
-    <div class="h-grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
-      <section class="h-panel"><div class="h-panel-head"><h2>Health score</h2><span class="muted small">Pichhle 7 school-din ka kaam</span></div>
-        <div class="h-parts"><div class="h-score">${scoreRing(s.score, true)}<div class="h-score-side"><strong>${s.score ? `${s.score.value}%` : s.liveFrom ? "2 school-din baad score banega" : "School abhi live nahi hua"}</strong>${scoreDelta(s.score)}${s.score?.loss ? `<div class="h-meta">Sabse zyada point yahan kate: <b>${escapeHtml(s.score.loss)}</b></div>` : ""}</div></div>
+  const pill = s.skip
+    ? healthPill("gray", s.skip.label)
+    : onboardingStage
+      ? healthPill(s.tone, `Onboarding · ${s.onboarding.percent}%`)
+      : !s.score && s.tone === "green"
+        ? healthPill("gray", "Naya live")
+        : healthPill(s.tone);
+  const stats = onboardingStage
+    ? [
+        ["Onboarding", `${s.onboarding.days} din se`],
+        ["Steps", `${s.onboarding.items.filter((i) => i.done).length}/${s.onboarding.items.length}`],
+        ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
+        ["Aakhri fees entry", s.lastFeeDay ? daysAgoLabel(s.lastFeeDay, today) : "Kabhi nahi"],
+      ]
+    : [
+        s.liveFrom ? (s.liveFrom === today ? ["Live", "Aaj se"] : ["Live since", dateLabel(s.liveFrom)]) : ["Live", "—"],
+        y ? ["Teachers ne kaam kiya (kal)", `${y.teachersActive}/${y.teachersTotal}`] : ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
+        y ? ["Attendance lagi (kal)", `${y.classesMarked}/${y.classesTotal}`] : ["Classes", "—"],
+        ["Aakhri fees entry", s.lastFeeDay ? daysAgoLabel(s.lastFeeDay, today) : "Kabhi nahi"],
+      ];
+  const stageMenu = s.skip
+    ? ""
+    : onboardingStage
+      ? `<div class="actions" style="align-items:flex-start">${goLiveForm(basePath, session, s)}${healthSkipMenu(basePath, session, s.orgId)}</div>`
+      : `<div class="actions" style="align-items:flex-start"><form method="post" action="${basePath}/health/stage" onsubmit="return confirm('Is school ko wapas onboarding me bhejein? Health score ruk jaayega.')">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(s.orgId)}"><input type="hidden" name="stage" value="ONBOARDING"><button class="h-btn ghost">↩ Wapas onboarding me</button></form>${healthSkipMenu(basePath, session, s.orgId)}</div>`;
+  const scorePanel = `<section class="h-panel"><div class="h-panel-head"><h2>Health score</h2><span class="muted small">Pichhle 7 school-din ka kaam</span></div>
+        <div class="h-parts"><div class="h-score">${scoreRing(s.score, true)}<div class="h-score-side"><strong>${s.score ? `${s.score.value}%` : "Naya live: 2 school-din baad score banega"}</strong>${scoreDelta(s.score)}${s.score?.loss ? `<div class="h-meta">Sabse zyada point yahan kate: <b>${escapeHtml(s.score.loss)}</b></div>` : ""}</div></div>
         ${(s.score?.parts || [])
           .filter((p) => p.points)
           .map((p) => `<div class="h-part"><div class="h-part-top"><span>${escapeHtml(p.label)}</span><b>${p.got}/${p.points}</b></div>${partBar(p.got, p.points)}<small>${escapeHtml(p.detail)}</small></div>`)
           .join("")}${s.score?.parts.some((p) => !p.points) ? `<small class="muted">Staff attendance app me nahi lagti, isliye uske points baaki hisson me baant diye.</small>` : ""}</div>
-      </section>
-      <section class="h-panel"><div class="h-panel-head"><h2>Setup</h2><span class="h-count">${s.setup.value}%</span></div>
+      </section>`;
+  const setupPanel = `<section class="h-panel"><div class="h-panel-head"><h2>Setup</h2><span class="h-count">${s.setup.value}%</span></div>
         ${s.setup.items
           .map((i) => `<div class="h-setup-item"><i class="${i.got >= i.points ? "" : i.got > 0 ? "part" : "no"}">${i.got >= i.points ? "✓" : i.got > 0 ? "½" : "✕"}</i><div>${escapeHtml(i.label)}<small>${escapeHtml(i.hint)}</small></div><b>${i.got}/${i.points}</b></div>`)
           .join("")}
-      </section>
+      </section>`;
+  const onboardingHero = `<section class="h-panel"><div class="h-parts"><div class="h-ob-hero">${onboardingRing(s.onboarding.percent, true)}<div class="h-score-side"><strong>Onboarding ${s.onboarding.percent}% complete</strong>${onboardingSteps(s)}<div class="h-meta">${s.onboarding.items.filter((i) => !i.done).length ? `Baaki: ${escapeHtml(s.onboarding.items.filter((i) => !i.done).map((i) => i.label).join(", "))}` : "Saare steps ho gaye. Ab Live karo!"}</div><div class="h-meta">🤖 auto step raat 4 baje data se tick hote hain · ✋ haath se tick kiya step cron nahi hatata</div></div></div></div></section>`;
+  return `${HEALTH_CSS}${HEALTH_CSS2}<div class="h-wrap">
+    <div class="h-head">
+      <div class="h-head-top">
+        <div><a class="h-back" href="${baseUrl(basePath, onboardingStage ? { view: "health", tab: "onboarding" } : { view: "health" })}">← Saare schools</a><h1>${escapeHtml(s.name)}</h1>${pill}</div>
+        ${stageMenu}
+      </div>
+      ${s.skip ? `<div class="h-banner"><span>🧪 <strong>${escapeHtml(s.skip.label)}</strong>: Health is school ko check nahi karta <span class="muted small">(${escapeHtml(s.skip.by)}, ${escapeHtml(dateLabel(s.skip.at))})</span></span>${healthSkipForm(basePath, session, s.orgId, "", "Wapas Health me lao", true)}</div>` : ""}
+      <div class="detail-stats">${stats.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("")}</div>
     </div>
+    ${onboardingStage ? `${onboardingHero}<div class="h-grid2" style="grid-template-columns:minmax(0,1.3fr) minmax(0,1fr)">${onboardingChecklist(basePath, session, s)}${setupPanel}</div>` : `<div class="h-grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">${scorePanel}${setupPanel}</div>`}
     ${healthCallsPanel(basePath, session, "Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
     <div class="h-grid2">
-      <section class="h-panel"><div class="h-panel-head"><h2>Teachers</h2><span class="h-count">${s.teachers.length}</span></div><div class="table-wrap"><table class="h-table"><thead><tr><th>Teacher</th><th>Aakhri kaam</th><th>Attendance nahi lagi</th><th>Check-in (5 din)</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
+      <section class="h-panel"><div class="h-panel-head"><h2>Teachers</h2><span class="h-count">${s.teachers.length}</span></div><div class="table-wrap"><table class="h-table"><thead><tr><th>Teacher</th><th>Aakhri kaam</th><th>Attendance nahi lagi</th><th>Check-in (5 din)</th><th></th></tr></thead><tbody>${teachers || `<tr><td colspan="5" class="muted">Abhi koi teacher nahi</td></tr>`}</tbody></table></div></section>
       <div class="h-wrap">
         <section class="h-panel"><div class="h-panel-head"><h2>Pichhle 7 school-din</h2></div>${chart}</section>
         <section class="h-panel"><div class="h-panel-head"><h2>Features</h2><span class="h-count">${used}/${s.features.length}</span></div><div class="h-feats">${features}</div></section>
@@ -927,7 +1014,7 @@ export async function adminPortalHtml(input: {
       const school = await schoolHealthDetail(input.id);
       body = school ? healthDetailHtml(input.basePath, input.session, school, istDay()) : empty("School nahi mila", "Ye school ab nahi hai.");
     } else {
-      body = healthOverviewHtml(input.basePath, input.session, await healthOverview());
+      body = healthOverviewHtml(input.basePath, input.session, await healthOverview(), input.tab || "");
     }
   } else if (view === "usage") {
     const u = await usageSummary();

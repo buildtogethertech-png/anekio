@@ -16,6 +16,8 @@ chmod 700 /srv/anekio/shared/backup-db.sh
 ( crontab -l 2>/dev/null | grep -v '# anekio' || true
   # Vercel ran the leave job at 19:30 UTC = 01:00 IST; the server clock is IST.
   echo '0 1 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 120 -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:4000/api/cron/leave >> /var/log/anekio/cron.log 2>&1 # anekio'
+  # Health page: tick onboarding checklists from each onboarding school's data, 04:00 IST.
+  echo '0 4 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:4000/api/cron/health-sync >> /var/log/anekio/cron.log 2>&1 # anekio'
   echo '30 2 * * * /srv/anekio/shared/backup-db.sh >> /var/log/anekio/backup.log 2>&1 # anekio'
   # Monthly fee invoices, 06:00 IST daily (only missing months are created). One school for now: Tagore Public School.
   # Monthly fee invoices, midnight IST, one line per school that has opted in (Tagore, SSVM).

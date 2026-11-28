@@ -18,6 +18,9 @@ if (process.env.NODE_ENV === "production" || !String(process.env.DATABASE_URL ||
 
 type Profile = {
   name: string;
+  /** Health page stage and how many days ago the team set it. */
+  stage: "LIVE" | "ONBOARDING";
+  stageDaysAgo: number;
   status: { lifecycle: string; subscriptionStatus: string; pipelineStage: string };
   liveDaysAgo: number; // first school day the teachers started using Anekio
   classes: number;
@@ -41,6 +44,8 @@ type Profile = {
 const DEMO_SCHOOLS: Profile[] = [
   {
     name: "Demo Sunrise Public School",
+    stage: "LIVE",
+    stageDaysAgo: 30,
     status: { lifecycle: "CUSTOMER", subscriptionStatus: "ACTIVE", pipelineStage: "WON" },
     liveDaysAgo: 30,
     classes: 6,
@@ -57,6 +62,8 @@ const DEMO_SCHOOLS: Profile[] = [
   },
   {
     name: "Demo Green Valley School",
+    stage: "LIVE",
+    stageDaysAgo: 25,
     status: { lifecycle: "TRIAL", subscriptionStatus: "TRIAL", pipelineStage: "QUALIFIED" },
     liveDaysAgo: 25,
     classes: 5,
@@ -72,6 +79,8 @@ const DEMO_SCHOOLS: Profile[] = [
   },
   {
     name: "Demo Hill Top School",
+    stage: "LIVE",
+    stageDaysAgo: 28,
     status: { lifecycle: "TRIAL", subscriptionStatus: "TRIAL", pipelineStage: "QUALIFIED" },
     liveDaysAgo: 28,
     classes: 4,
@@ -84,6 +93,40 @@ const DEMO_SCHOOLS: Profile[] = [
     idleTeachers: [{ index: 1, days: 6 }, { index: 2, days: 5 }],
     officeAreas: ["updateStudent"],
     setup: { feePlans: 0.25, feeStudents: 0.2, timetable: 0, staffMethod: false, holidays: 0, upi: false, badPhone: false },
+  },
+  {
+    name: "Demo New Joining School",
+    stage: "ONBOARDING",
+    stageDaysAgo: 8,
+    status: { lifecycle: "TRIAL", subscriptionStatus: "TRIAL", pipelineStage: "WON" },
+    liveDaysAgo: 4,
+    classes: 5,
+    studentsPerClass: 12,
+    teachers: 5,
+    supportStaff: 1,
+    attendance: [0.75, 0.75, 0.75],
+    staffAttendance: 0.5,
+    feeDay: 0.35,
+    idleTeachers: [],
+    officeAreas: ["createStudent", "collectFee"],
+    setup: { feePlans: 1, feeStudents: 0.5, timetable: 0, staffMethod: true, holidays: 4, upi: false, badPhone: true },
+  },
+  {
+    name: "Demo Lotus Academy",
+    stage: "ONBOARDING",
+    stageDaysAgo: 20,
+    status: { lifecycle: "TRIAL", subscriptionStatus: "TRIAL", pipelineStage: "WON" },
+    liveDaysAgo: 0,
+    classes: 3,
+    studentsPerClass: 8,
+    teachers: 3,
+    supportStaff: 0,
+    attendance: [0, 0, 0],
+    staffAttendance: 0,
+    feeDay: 0,
+    idleTeachers: [],
+    officeAreas: [],
+    setup: { feePlans: 0, feeStudents: 0, timetable: 0, staffMethod: false, holidays: 0, upi: false, badPhone: false },
   },
 ];
 
@@ -125,6 +168,7 @@ async function removeDemo(orgIds: string[]) {
   await prisma.schoolConfig.deleteMany({ where });
   await prisma.user.deleteMany({ where });
   await prisma.saasAuditEvent.deleteMany({ where });
+  await prisma.saasOnboardingTask.deleteMany({ where });
   await prisma.saasOrg.deleteMany({ where: { id: { in: orgIds } } });
 }
 
@@ -246,6 +290,9 @@ async function createSchool(p: Profile, roles: Record<string, string>, today: st
   for (const row of usage.values()) {
     await prisma.usageDaily.create({ data: { day: row.day, orgId, userId: row.userId, role: row.role, platform: "android", requests: 20 + Math.floor(rand() * 60), opsJson: JSON.stringify(row.ops) } });
   }
+  const stageAt = new Date(`${addDays(today, -p.stageDaysAgo)}T10:00:00+05:30`);
+  await prisma.saasAuditEvent.create({ data: { orgId, actorEmail: "demo@anekio.local", action: "HEALTH_STAGE", entityType: "ORGANISATION", entityId: orgId, detail: p.stage, createdAt: stageAt } });
+  await prisma.saasOrg.update({ where: { id: orgId }, data: { onboardingStatus: p.stage === "LIVE" ? "COMPLETE" : "IN_PROGRESS", customerSince: stageAt } });
   return { orgId, classes: classes.length, students: students.length, teachers: teachers.length, staff: staff.length, days: days.length };
 }
 
@@ -262,7 +309,7 @@ runWithoutTenant(async () => {
   const today = istDay();
   for (const p of DEMO_SCHOOLS) {
     const r = await createSchool(p, roles, today);
-    console.log(`${p.name}: ${r.classes} classes, ${r.students} students, ${r.teachers} teachers, ${r.staff} staff, ${r.days} school days of activity`);
+    console.log(`[${p.stage}] ${p.name}: ${r.classes} classes, ${r.students} students, ${r.teachers} teachers, ${r.staff} staff, ${r.days} school days of activity`);
   }
   console.log("Open http://localhost:4000/anekio-admin?view=health");
 })

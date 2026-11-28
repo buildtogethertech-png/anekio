@@ -19,6 +19,29 @@ const TEACHER_AWAY_DAYS = 3;
 const SELF_CHECKIN = new Set(["qr", "location", "beacon"]);
 export const HEALTH_CALL_ACTION = "HEALTH_CALL";
 export const HEALTH_SKIP_ACTION = "HEALTH_SKIP";
+export const HEALTH_STAGE_ACTION = "HEALTH_STAGE";
+export type HealthStage = "ONBOARDING" | "LIVE";
+const ONBOARDING_STUCK_DAYS = 14;
+const STEP_DONE = "ONBOARDING_STEP_DONE";
+const STEP_REOPENED = "ONBOARDING_STEP_REOPENED";
+/**
+ * Onboarding checklist, stored in SaasOnboardingTask. Auto steps are ticked from the school's data every night
+ * (and on "Abhi check karo"); a step ticked by hand stays ticked. Manual-only steps are never touched by the sync.
+ */
+export const ONBOARDING_CHECKS: { key: string; label: string; auto: boolean }[] = [
+  { key: "admin_created", label: "Admin bana", auto: true },
+  { key: "school_details", label: "School details", auto: true },
+  { key: "teachers_imported", label: "Teachers add hue", auto: true },
+  { key: "students_imported", label: "Students add hue", auto: true },
+  { key: "fees_configured", label: "Fee structure", auto: true },
+  { key: "timetable_set", label: "Timetable", auto: true },
+  { key: "staff_attendance_method", label: "Staff attendance ka tareeka", auto: true },
+  { key: "calendar_set", label: "School calendar", auto: true },
+  { key: "payment_setup", label: "Payment setup", auto: true },
+  { key: "teachers_started", label: "Teachers ne kaam shuru kiya", auto: true },
+  { key: "office_started", label: "Office ne kaam shuru kiya", auto: true },
+  { key: "training_completed", label: "Training ho gayi", auto: false },
+];
 /** Schools the team marked as not real customers; Health does not check them. */
 export const HEALTH_SKIP_KINDS: Record<string, string> = { TEST: "Test school", INTERNAL: "Internal" };
 export const CALL_OUTCOMES = ["Baat ho gayi", "Phone nahi uthaya", "Dikkat thi, theek kar di", "Training chahiye", "Baad me call karna hai"];
@@ -84,6 +107,8 @@ export type DayTrend = { day: string; teachersActive: number; teachersTotal: num
 export type ScorePart = { key: string; label: string; points: number; got: number; detail: string };
 export type HealthScore = { value: number; prev: number | null; parts: ScorePart[]; loss: string };
 export type SetupItem = { label: string; points: number; got: number; hint: string };
+export type StageEvent = { stage: HealthStage; at: Date; by: string };
+export type OnboardingItem = { key: string; label: string; auto: boolean; pass: boolean; done: boolean; source: "auto" | "manual" | ""; doneAt: Date | null; hint: string };
 export type HealthSkip = { orgId: string; name: string; kind: string; label: string; by: string; at: Date };
 export type SchoolHealth = {
   orgId: string;
@@ -93,6 +118,9 @@ export type SchoolHealth = {
   /** Work done over the last 7 school days, 0-100 (null before the school has 2 live school days). */
   score: HealthScore | null;
   setup: { value: number; items: SetupItem[] };
+  /** ONBOARDING until the team presses "Live karo" (schools live for a week before stages existed default to LIVE). */
+  stage: { stage: HealthStage; since: Date | null; by: string; explicit: boolean };
+  onboarding: { percent: number; days: number; items: OnboardingItem[]; synced: boolean };
   summary: string[];
   calls: CallItem[];
   fixes: FixItem[];
@@ -141,15 +169,29 @@ function parseCall(detail: string, at: Date, by: string): HealthCall {
 async function trackedOrgs(today: string) {
   const since = addDays(today, -LOOKBACK_DAYS);
   const [orgs, used, teacherCounts] = await Promise.all([
-    prisma.saasOrg.findMany({ select: { id: true, schoolName: true, lifecycle: true, pipelineStage: true, subscriptionStatus: true } }),
+    prisma.saasOrg.findMany({ select: { id: true, schoolName: true, lifecycle: true, pipelineStage: true, subscriptionStatus: true, createdAt: true, customerSince: true } }),
     prisma.usageDaily.groupBy({ by: ["orgId"], where: { day: { gte: since } } }),
     prisma.teacher.groupBy({ by: ["orgId"], where: { archivedAt: null }, _count: { _all: true } }),
   ]);
   const skips = await healthSkips(new Map(orgs.map((o) => [o.id, o.schoolName])));
+  const stages = await healthStages();
   const usedIds = new Set(used.map((u) => u.orgId).filter(Boolean));
   const withTeachers = new Set(teacherCounts.filter((t) => t._count._all > 0).map((t) => t.orgId));
-  const tracked = orgs.filter((o) => o.lifecycle !== "LEAD" && isCustomerOrg(o) && usedIds.has(o.id) && withTeachers.has(o.id) && !skips.has(o.id));
-  return { tracked, skipped: [...skips.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+  // Schools marked Onboarding by hand are shown even before anyone uses the app.
+  const tracked = orgs.filter((o) => !skips.has(o.id) && ((o.lifecycle !== "LEAD" && isCustomerOrg(o) && usedIds.has(o.id) && withTeachers.has(o.id)) || stages.has(o.id)));
+  return { tracked, stages, skipped: [...skips.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+/** Latest Onboarding / Live mark per school. */
+async function healthStages(orgId?: string) {
+  const events = await prisma.saasAuditEvent.findMany({
+    where: { action: HEALTH_STAGE_ACTION, ...(orgId ? { orgId } : {}) },
+    orderBy: { createdAt: "desc" },
+    select: { orgId: true, detail: true, actorEmail: true, createdAt: true },
+  });
+  const out = new Map<string, StageEvent>();
+  for (const e of events) if (e.orgId && !out.has(e.orgId) && (e.detail === "LIVE" || e.detail === "ONBOARDING")) out.set(e.orgId, { stage: e.detail, at: e.createdAt, by: e.actorEmail });
+  return out;
 }
 
 /** Latest Test / Internal mark per school (an empty kind clears it). */
@@ -179,7 +221,9 @@ async function calendarFor(orgId: string): Promise<SchoolCalendar> {
   return { weekdays: parseWeekdays(config?.weekdays), holidays };
 }
 
-async function schoolHealth(org: { id: string; schoolName: string }, today: string, now: Date, skip: HealthSkip | null = null): Promise<SchoolHealth> {
+type HealthOrg = { id: string; schoolName: string; createdAt: Date; customerSince: Date | null };
+
+async function schoolHealth(org: HealthOrg, today: string, now: Date, skip: HealthSkip | null = null, stageEvent: StageEvent | null = null): Promise<SchoolHealth> {
   const orgId = org.id;
   const cal = await calendarFor(orgId);
   // Completed school days before today, most recent first.
@@ -216,9 +260,13 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
       prisma.feeTemplate.findMany({ where: { orgId }, select: { classId: true } }),
       prisma.feeInvoice.findMany({ where: { orgId }, distinct: ["studentId"], select: { studentId: true } }),
       prisma.timetableSlot.findMany({ where: { orgId }, distinct: ["classId"], select: { classId: true } }),
-      prisma.schoolConfig.findFirst({ where: { orgId }, select: { upiId: true, payGateway: true, razorpayKeyId: true, cashfreeAppId: true, billdeskMerchantId: true, staffAttendanceJson: true } }),
+      prisma.schoolConfig.findFirst({ where: { orgId }, select: { name: true, upiId: true, payGateway: true, razorpayKeyId: true, cashfreeAppId: true, billdeskMerchantId: true, staffAttendanceJson: true } }),
       prisma.schoolHoliday.count({ where: { orgId } }),
     ]);
+  const [tasks, stepEvents] = await Promise.all([
+    prisma.saasOnboardingTask.findMany({ where: { orgId } }),
+    prisma.saasAuditEvent.findMany({ where: { orgId, action: { in: [STEP_DONE, STEP_REOPENED] } }, orderBy: { createdAt: "desc" }, select: { action: true, entityId: true } }),
+  ]);
 
   // ---- Raw activity ----
   const activeDays = new Map<string, Set<string>>();
@@ -253,12 +301,15 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   // A one-off setup day does not count: the bar must hold on at least 2 of the next 3 school days too.
   const onBar = (d: string) => (teachersOn.get(d) || 0) >= liveBar;
   const ascending = [...schoolDays].reverse().concat(today);
-  const liveFrom =
+  const detectedLive =
     ascending.find((d, i) => {
       if (!onBar(d)) return false;
       const next = ascending.slice(i + 1, i + 4);
       return next.length < 3 ? next.every(onBar) : next.filter(onBar).length >= 2;
     }) || "";
+  // The team's "Live karo" is the go-live date; before stages existed, a school live for a week counts as live.
+  const stage: HealthStage = stageEvent ? stageEvent.stage : detectedLive && detectedLive <= addDays(today, -7) ? "LIVE" : "ONBOARDING";
+  const liveFrom = stage === "LIVE" ? (stageEvent?.stage === "LIVE" ? istDay(stageEvent.at) : detectedLive) : detectedLive;
   const pastDays = liveFrom ? schoolDays.filter((d) => d >= liveFrom) : [];
   const lastSchoolDay = schoolDays[0] || "";
   const trendDays = pastDays.slice(0, 7);
@@ -385,6 +436,50 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   ].map((i) => ({ ...i, got: Math.round(i.got) }));
   const setup = { value: setupItems.reduce((s, i) => s + i.got, 0), items: setupItems };
 
+  // ---- Onboarding checklist: live checks + what is stored (cron-ticked or ticked by hand) ----
+  const recentDays = [today, ...schoolDays.slice(0, 3)];
+  const halfMarked = recentDays.filter((d) => liveClasses.length && (marked.get(d)?.size || 0) >= Math.ceil(liveClasses.length / 2)).length;
+  const officeRecent = recentDays.concat(schoolDays.slice(3, 7)).some((d) => [...(officeCats.get(d) || [])].some((c) => c === "Fees" || c === "Staff attendance"));
+  const hintOf = (label: string) => setupItems.find((i) => i.label === label)?.hint || "";
+  const checks: Record<string, { pass: boolean; hint: string }> = {
+    admin_created: { pass: office.length > 0, hint: `${office.length} office user` },
+    school_details: { pass: !!config && !!config.name && config.name !== "Anekio School", hint: config?.name ? `Naam: ${config.name}` : "School details nahi bhare" },
+    teachers_imported: { pass: teachers.length > 0 && goodTeachers / teachers.length >= 0.9, hint: hintOf("Teachers (phone + class)") },
+    students_imported: { pass: students.length > 0 && liveClasses.length / Math.max(1, classes.length) >= 0.9, hint: `${students.length} students · ${hintOf("Classes + students")}` },
+    fees_configured: { pass: ratio(liveClasses.filter((c) => templateClasses.has(c.id)).length, liveClasses.length) >= 0.8 && ratio(feeStudents.length, students.length) >= 0.8, hint: hintOf("Fee structure") },
+    timetable_set: { pass: ratio(liveClasses.filter((c) => ttClasses.has(c.id)).length, liveClasses.length) >= 0.8, hint: hintOf("Timetable") },
+    staff_attendance_method: { pass: staffSetup, hint: hintOf("Staff attendance ka tareeka") },
+    calendar_set: { pass: holidayCount >= 3, hint: hintOf("School calendar") },
+    payment_setup: { pass: payReady, hint: hintOf("Payment setup") },
+    teachers_started: { pass: halfMarked >= 2, hint: `Pichhle 4 din me ${halfMarked} din aadhi se zyada classes ki attendance lagi` },
+    office_started: { pass: officeRecent, hint: officeRecent ? "Fees / staff attendance app me ho rahi hai" : "Fees / staff attendance ka kaam abhi app me nahi" },
+    training_completed: { pass: false, hint: "Training ke baad haath se tick karo" },
+  };
+  const taskByKey = new Map(tasks.map((t) => [t.key, t]));
+  const onboardingItems: OnboardingItem[] = ONBOARDING_CHECKS.map((c) => {
+    const task = taskByKey.get(c.key);
+    const lastManual = task ? stepEvents.find((e) => e.entityId === task.id) : undefined;
+    const done = !!task?.done;
+    return {
+      key: c.key,
+      label: c.label,
+      auto: c.auto,
+      pass: checks[c.key]?.pass || false,
+      done,
+      source: done ? (lastManual?.action === STEP_DONE ? "manual" : "auto") : "",
+      doneAt: task?.doneAt || null,
+      hint: checks[c.key]?.hint || "",
+    };
+  });
+  const onboardingStart = stageEvent?.stage === "ONBOARDING" ? stageEvent.at : org.customerSince || org.createdAt;
+  const onboarding = {
+    percent: Math.round((onboardingItems.filter((i) => i.done).length / onboardingItems.length) * 100),
+    days: Math.max(0, Math.round((now.getTime() - onboardingStart.getTime()) / 86_400_000)),
+    items: onboardingItems,
+    // Older schools have some of these keys from the first onboarding checklist; sync until every step exists.
+    synced: ONBOARDING_CHECKS.every((c) => taskByKey.has(c.key)),
+  };
+
   // ---- People rows ----
   const latestCall = new Map<string, HealthCall>();
   for (const c of calls) if (!latestCall.has(c.entityId)) latestCall.set(c.entityId, parseCall(c.detail, c.createdAt, c.actorEmail));
@@ -493,9 +588,27 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
     classesTotal: liveClasses.length,
   }));
 
+  if (stage === "ONBOARDING") {
+    // Onboarding schools are judged by setup progress, not daily work.
+    calls_.length = 0;
+    summary.length = 0;
+    const pending = onboardingItems.filter((i) => !i.done).map((i) => i.label);
+    summary.push(`${onboarding.days} din se onboarding`);
+    if (pending.length) summary.push(`${pending.length} step baaki`);
+    if (adminPerson && pending.length && onboarding.days >= 3) {
+      add(
+        adminPerson,
+        onboarding.days > ONBOARDING_STUCK_DAYS ? "red" : "amber",
+        `Onboarding ${onboarding.days} din se · baaki: ${pending.slice(0, 4).join(", ")}${pending.length > 4 ? ` +${pending.length - 4}` : ""}`,
+        `Namaste, Anekio se. Setup me ${pending[0]} baaki hai, kab tak ho jaayega? Hum help kar dete hain.`
+      );
+    }
+  }
+
   const open = calls_.filter((c) => !c.snoozed);
   let tone: SchoolHealth["tone"];
-  if (dormant) tone = "red";
+  if (stage === "ONBOARDING") tone = onboarding.percent >= 100 ? "green" : onboarding.days > ONBOARDING_STUCK_DAYS ? "red" : "amber";
+  else if (dormant) tone = "red";
   else if (score) {
     tone = score.value >= 80 ? "green" : score.value >= 60 ? "amber" : "red";
     if (tone === "green" && score.prev != null && score.prev - score.value >= 15) tone = "amber";
@@ -514,6 +627,8 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
     tone,
     score,
     setup,
+    stage: { stage, since: stageEvent?.at || null, by: stageEvent?.by || "", explicit: !!stageEvent },
+    onboarding,
     summary,
     calls: calls_,
     fixes,
@@ -531,8 +646,14 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
 export async function healthOverview(now = new Date()) {
   const today = istDay(now);
   return runWithoutTenant(async () => {
-    const { tracked, skipped } = await trackedOrgs(today);
-    const schools = await Promise.all(tracked.map((o) => schoolHealth(o, today, now)));
+    const { tracked, skipped, stages } = await trackedOrgs(today);
+    let schools = await Promise.all(tracked.map((o) => schoolHealth(o, today, now, null, stages.get(o.id) || null)));
+    // First look at an onboarding school: fill its checklist now instead of waiting for the night.
+    const fresh = schools.filter((s) => s.stage.stage === "ONBOARDING" && !s.onboarding.synced).map((s) => s.orgId);
+    if (fresh.length) {
+      await writeOnboarding(schools.filter((s) => fresh.includes(s.orgId)), now);
+      schools = await Promise.all(tracked.map((o) => schoolHealth(o, today, now, null, stages.get(o.id) || null)));
+    }
     const rank = { red: 0, amber: 1, green: 2 };
     schools.sort((a, b) => rank[a.tone] - rank[b.tone] || a.name.localeCompare(b.name));
     return { today, schools, skipped };
@@ -542,10 +663,16 @@ export async function healthOverview(now = new Date()) {
 export async function schoolHealthDetail(orgId: string, now = new Date()) {
   const today = istDay(now);
   return runWithoutTenant(async () => {
-    const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true, schoolName: true } });
+    const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true, schoolName: true, createdAt: true, customerSince: true } });
     if (!org) return null;
     const skip = (await healthSkips(new Map([[org.id, org.schoolName]]), org.id)).get(org.id) || null;
-    return schoolHealth(org, today, now, skip);
+    const stageEvent = (await healthStages(org.id)).get(org.id) || null;
+    let school = await schoolHealth(org, today, now, skip, stageEvent);
+    if (school.stage.stage === "ONBOARDING" && !school.onboarding.synced) {
+      await writeOnboarding([school], now);
+      school = await schoolHealth(org, today, now, skip, stageEvent);
+    }
+    return school;
   });
 }
 
@@ -564,4 +691,59 @@ export async function setHealthSkip(orgId: string, kind: string, actorEmail: str
   const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true } });
   if (!org) throw new Error("School not found.");
   return logCrm(actorEmail, HEALTH_SKIP_ACTION, { orgId, entityType: "ORGANISATION", entityId: orgId, detail: kind });
+}
+
+/** Store the checklist: auto steps follow the data, steps ticked by hand stay ticked, manual-only steps are left alone. */
+async function writeOnboarding(schools: SchoolHealth[], now: Date) {
+  let updated = 0;
+  for (const school of schools) {
+    for (const [i, item] of school.onboarding.items.entries()) {
+      const want = item.auto ? item.pass || item.source === "manual" : item.done;
+      const label = ONBOARDING_CHECKS[i].label;
+      const existing = await prisma.saasOnboardingTask.findUnique({ where: { orgId_key: { orgId: school.orgId, key: item.key } } });
+      if (!existing) {
+        await prisma.saasOnboardingTask.create({ data: { orgId: school.orgId, key: item.key, label, sortOrder: 100 + i, done: want, doneAt: want ? now : null } });
+        updated += 1;
+      } else if (existing.done !== want) {
+        await prisma.saasOnboardingTask.update({ where: { id: existing.id }, data: { done: want, doneAt: want ? now : null } });
+        updated += 1;
+      }
+    }
+  }
+  return updated;
+}
+
+/** Nightly (and "Abhi check karo"): tick onboarding steps from each onboarding school's data. */
+export async function syncOnboarding(input: { orgId?: string } = {}, now = new Date()) {
+  const today = istDay(now);
+  return runWithoutTenant(async () => {
+    const { tracked, stages } = await trackedOrgs(today);
+    const orgs = input.orgId ? await prisma.saasOrg.findMany({ where: { id: input.orgId }, select: { id: true, schoolName: true, createdAt: true, customerSince: true } }) : tracked;
+    const schools = await Promise.all(orgs.map((o) => schoolHealth(o, today, now, null, stages.get(o.id) || null)));
+    const onboarding = schools.filter((s) => s.stage.stage === "ONBOARDING" || input.orgId);
+    const updated = await writeOnboarding(onboarding, now);
+    return { schools: onboarding.length, updated };
+  });
+}
+
+export async function setHealthStage(orgId: string, stage: string, actorEmail: string) {
+  if (stage !== "LIVE" && stage !== "ONBOARDING") throw new Error("Pick Onboarding or Live.");
+  const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true } });
+  if (!org) throw new Error("School not found.");
+  await logCrm(actorEmail, HEALTH_STAGE_ACTION, { orgId, entityType: "ORGANISATION", entityId: orgId, detail: stage });
+  await prisma.saasOrg.update({ where: { id: orgId }, data: { onboardingStatus: stage === "LIVE" ? "COMPLETE" : "IN_PROGRESS" } });
+  if (stage === "ONBOARDING") await syncOnboarding({ orgId });
+}
+
+/** Tick or untick an onboarding step by hand; a hand tick survives the nightly sync. */
+export async function setOnboardingStep(orgId: string, key: string, done: boolean, actorEmail: string) {
+  const index = ONBOARDING_CHECKS.findIndex((c) => c.key === key);
+  if (index < 0) throw new Error("Unknown onboarding step.");
+  const label = ONBOARDING_CHECKS[index].label;
+  const task = await prisma.saasOnboardingTask.upsert({
+    where: { orgId_key: { orgId, key } },
+    create: { orgId, key, label, sortOrder: 100 + index, done, doneAt: done ? new Date() : null },
+    update: { done, doneAt: done ? new Date() : null },
+  });
+  await logCrm(actorEmail, done ? STEP_DONE : STEP_REOPENED, { orgId, entityType: "ONBOARDING", entityId: task.id, detail: label });
 }

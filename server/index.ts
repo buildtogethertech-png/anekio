@@ -1389,6 +1389,12 @@ app.post(["/crm/demos/:id/complete", "/anekio-admin/crm/demos/:id/complete"], (r
   if (!adminRouteRequest(req)) return next();
   return handleCrm(req, res, "demo-complete", String(req.params.id || ""));
 });
+for (const [path, kind] of [["stage", "health-stage"], ["step", "health-step"], ["sync", "health-sync"]] as const) {
+  app.post([`/health/${path}`, `/anekio-admin/health/${path}`], (req, res, next) => {
+    if (!adminRouteRequest(req)) return next();
+    return handleCrm(req, res, kind, String(req.body?.orgId || ""));
+  });
+}
 app.post(["/health/skip", "/anekio-admin/health/skip"], (req, res, next) => {
   if (!adminRouteRequest(req)) return next();
   return handleCrm(req, res, "health-skip", String(req.body?.orgId || ""));
@@ -1814,6 +1820,15 @@ app.all("/api/cron/fees", async (req, res) => {
   const orgId = String(req.query.orgId || "").trim() || undefined;
   const dryRun = req.query.dryRun === "1" || req.query.dryRun === "true";
   res.json(await issueDueFeesCore(new Date(), undefined, undefined, { orgId, dryRun }));
+});
+
+app.all("/api/cron/health-sync", async (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || req.headers.authorization !== `Bearer ${secret}`) {
+    return res.status(401).send("Unauthorized");
+  }
+  const { syncOnboarding } = await import("../lib/saas-health");
+  res.json(await syncOnboarding());
 });
 
 app.all("/api/cron/leave", async (req, res) => {
