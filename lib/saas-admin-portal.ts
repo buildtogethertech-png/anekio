@@ -8,7 +8,7 @@ import { activeStudents, onFreeTrial, paidSeats, SEAT_STEP, seatSlab } from "./s
 import { couponLabel, couponProblem, monthsForCycle, quotePrice, validityLabel } from "./saas-quote";
 import { getAppVersionRules } from "./app-version";
 import { istDay, usageSummary } from "./usage";
-import { CALL_OUTCOMES, HEALTH_SKIP_KINDS, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type HealthSkip, type SchoolHealth } from "./saas-health";
+import { CALL_OUTCOMES, HEALTH_SKIP_KINDS, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type HealthScore, type HealthSkip, type SchoolHealth } from "./saas-health";
 import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
 function escapeHtml(value: unknown) {
@@ -224,6 +224,20 @@ const HEALTH_CSS = `<style>
 .h-feat i{font-style:normal;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:11px;background:var(--greenbg);color:var(--green)}
 .h-feat.off{color:var(--muted);border-style:dashed;background:#fcfcfd}.h-feat.off i{background:#f2f4f7;color:#98a2b3}
 .h-chips{display:flex;flex-wrap:wrap;gap:5px}.h-chip{font-size:11.5px;font-weight:700;border-radius:7px;padding:3px 8px;background:#eef2ff;color:#3730a3}
+.h-score{display:flex;align-items:center;gap:14px}
+.h-ring{--p:0;--c:var(--green);flex:none;width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--c) calc(var(--p)*1%),#eef0f4 0)}
+.h-ring div{width:50px;height:50px;border-radius:50%;background:#fff;display:grid;place-items:center;font-weight:850;font-size:17px;letter-spacing:-.02em}
+.h-ring.big{width:92px;height:92px}.h-ring.big div{width:74px;height:74px;font-size:26px}
+.h-ring.none{background:#eef0f4}.h-ring.none div{font-size:12px;color:var(--muted);font-weight:700}
+.h-delta{font-size:11.5px;font-weight:800;border-radius:6px;padding:2px 6px}.h-delta.up{color:var(--green);background:var(--greenbg)}.h-delta.down{color:var(--red);background:var(--redbg)}.h-delta.flat{color:#475467;background:#f2f4f7}
+.h-score-side{display:grid;gap:6px;min-width:0;flex:1}.h-score-side .h-meta{margin:0}
+.h-parts{display:grid;gap:12px;padding:16px 18px}
+.h-part{display:grid;gap:5px}.h-part-top{display:flex;justify-content:space-between;gap:10px;font-size:13px}.h-part-top b{font-variant-numeric:tabular-nums}
+.h-part small{font-size:11.5px;color:var(--muted)}
+.h-setup-item{display:grid;grid-template-columns:22px 1fr auto;gap:10px;align-items:center;padding:10px 18px;border-top:1px solid var(--line);font-size:13px}.h-setup-item:first-of-type{border-top:0}
+.h-setup-item i{font-style:normal;width:22px;height:22px;border-radius:7px;display:grid;place-items:center;font-size:11px;background:var(--greenbg);color:var(--green)}
+.h-setup-item i.part{background:var(--amberbg);color:var(--amber)}.h-setup-item i.no{background:var(--redbg);color:var(--red)}
+.h-setup-item small{display:block;font-size:11.5px;color:var(--muted)}.h-setup-item b{font-variant-numeric:tabular-nums;font-size:12.5px}
 @media(max-width:1200px){.h-grid2{grid-template-columns:1fr}}
 @media(max-width:980px){.h-kpis{grid-template-columns:repeat(2,1fr)}}
 @media(max-width:720px){.h-call{grid-template-columns:auto 1fr}.h-acts{grid-column:1/-1;justify-content:stretch}.h-acts>*{flex:1}.h-acts .h-btn,.h-done summary{width:100%}.h-done{grid-column:1/-1}.h-done form{grid-template-columns:1fr}.h-table th:nth-child(4),.h-table td:nth-child(4){display:none}.h-head h1{font-size:22px}}
@@ -280,6 +294,27 @@ function meter(label: string, a: number, b: number) {
   const pct = b ? Math.round((a / b) * 100) : 0;
   const cls = pct >= 80 ? "" : pct >= 50 ? "mid" : "low";
   return `<div class="h-meter"><div class="h-meter-row"><span>${escapeHtml(label)}</span><b>${a}/${b}</b></div><div class="h-track"><b class="${cls}" style="width:${pct}%"></b></div></div>`;
+}
+
+function scoreColor(v: number) {
+  return v >= 80 ? "var(--green)" : v >= 60 ? "#f79009" : "var(--red)";
+}
+
+function scoreRing(score: HealthScore | null, big = false) {
+  if (!score) return `<div class="h-ring none${big ? " big" : ""}"><div>—</div></div>`;
+  return `<div class="h-ring${big ? " big" : ""}" style="--p:${score.value};--c:${scoreColor(score.value)}"><div>${score.value}</div></div>`;
+}
+
+function scoreDelta(score: HealthScore | null) {
+  if (!score || score.prev == null) return "";
+  const d = score.value - score.prev;
+  return `<span class="h-delta ${d > 0 ? "up" : d < 0 ? "down" : "flat"}">${d > 0 ? "▲" : d < 0 ? "▼" : "•"} ${Math.abs(d)} pichhle hafte se</span>`;
+}
+
+function partBar(got: number, points: number) {
+  const pct = points ? Math.round((got / points) * 100) : 0;
+  const cls = pct >= 80 ? "" : pct >= 50 ? "mid" : "low";
+  return `<div class="h-track"><b class="${cls}" style="width:${pct}%"></b></div>`;
 }
 
 function healthCallRow(basePath: string, session: SaasAdminSession, c: CallItem, showSchool: boolean) {
@@ -359,10 +394,11 @@ function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: A
         : s.liveFrom === data.today
           ? meter("Teachers aaj aaye", s.teachersToday, s.teachers.length)
           : y
-            ? `${meter("Teachers aaye (kal)", y.teachersActive, y.teachersTotal)}${meter("Attendance lagi (kal)", y.classesMarked, y.classesTotal)}`
+            ? `${meter("Teachers ne kaam kiya (kal)", y.teachersActive, y.teachersTotal)}${meter("Attendance lagi (kal)", y.classesMarked, y.classesTotal)}`
             : "";
       return `<a class="h-card" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">
         <div class="h-card-head"><strong>${escapeHtml(s.name)}</strong>${healthPill(s.tone)}</div>
+        <div class="h-score">${scoreRing(s.score)}<div class="h-score-side"><div class="h-meta">${s.score ? `Health score${s.score.loss ? ` · sabse kam: ${escapeHtml(s.score.loss)}` : ""}` : s.liveFrom ? "Score 2 school-din baad" : "Abhi live nahi hua"}</div>${scoreDelta(s.score)}${meter("Setup", s.setup.value, 100)}</div></div>
         ${meters}
         ${s.summary.length ? `<div class="h-notes">${s.summary.map((x) => `<span class="h-note">${escapeHtml(x)}</span>`).join("")}</div>` : ""}
         <div class="h-card-foot">${pending ? `<span>${pending} call baaki</span>` : `<span>Koi call baaki nahi</span>`}<span style="color:var(--brand);font-weight:800">Dekho →</span></div>
@@ -373,7 +409,10 @@ function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: A
   return `${HEALTH_CSS}<div class="h-wrap">
     <div class="h-top"><div><h1>Health</h1><p>Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain.</p></div><span class="h-date">${escapeHtml(weekday)}</span></div>
     <div class="h-kpis">
-      <div class="h-kpi"><i>🏫</i><div><b>${data.schools.length}</b><span>Schools</span></div></div>
+      <div class="h-kpi"><i>🏫</i><div><b>${data.schools.length}</b><span>Schools${(() => {
+        const scored = data.schools.filter((s) => s.score);
+        return scored.length ? ` · avg ${Math.round(scored.reduce((t, s) => t + s.score!.value, 0) / scored.length)}%` : "";
+      })()}</span></div></div>
       <div class="h-kpi red"><i>📞</i><div><b>${reds}</b><span>Zaroori calls</span></div></div>
       <div class="h-kpi amber"><i>👀</i><div><b>${open.length - reds}</b><span>Dhyan do</span></div></div>
       <div class="h-kpi green"><i>✓</i><div><b>${done.length}</b><span>Call ho chuki (7 din)</span></div></div>
@@ -396,7 +435,7 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
           const c = d.classesTotal ? Math.round((d.classesMarked / d.classesTotal) * 100) : 0;
           return `<div class="h-col" title="${escapeHtml(dateLabel(d.day))}: teachers ${d.teachersActive}/${d.teachersTotal}, classes ${d.classesMarked}/${d.classesTotal}"><div class="h-bars"><b style="height:${t}%"></b><b class="att" style="height:${c}%"></b></div><span>${escapeHtml(d.day.slice(8))}</span></div>`;
         })
-        .join("")}</div><div class="h-legend"><span><i></i>Teachers aaye</span><span><i class="att"></i>Attendance lagi</span></div>`
+        .join("")}</div><div class="h-legend"><span><i></i>Teachers ka kaam</span><span><i class="att"></i>Attendance lagi</span></div>`
     : `<div class="h-empty">School abhi live nahi hua</div>`;
   const teachers = s.teachers
     .map((t) => {
@@ -428,7 +467,7 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
   const pill = s.skip ? healthPill("gray", s.skip.label) : healthPill(s.tone);
   const stats = [
     s.liveFrom ? (s.liveFrom === today ? ["Live", "Aaj se"] : ["Live since", dateLabel(s.liveFrom)]) : ["Live", "Abhi nahi"],
-    y ? ["Teachers aaye (kal)", `${y.teachersActive}/${y.teachersTotal}`] : ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
+    y ? ["Teachers ne kaam kiya (kal)", `${y.teachersActive}/${y.teachersTotal}`] : ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
     y ? ["Attendance lagi (kal)", `${y.classesMarked}/${y.classesTotal}`] : ["Classes", "—"],
     ["Aakhri fees entry", s.lastFeeDay ? daysAgoLabel(s.lastFeeDay, today) : "Kabhi nahi"],
   ];
@@ -441,9 +480,23 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
       ${s.skip ? `<div class="h-banner"><span>🧪 <strong>${escapeHtml(s.skip.label)}</strong>: Health is school ko check nahi karta <span class="muted small">(${escapeHtml(s.skip.by)}, ${escapeHtml(dateLabel(s.skip.at))})</span></span>${healthSkipForm(basePath, session, s.orgId, "", "Wapas Health me lao", true)}</div>` : ""}
       <div class="detail-stats">${stats.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("")}</div>
     </div>
+    <div class="h-grid2" style="grid-template-columns:minmax(0,1fr) minmax(0,1fr)">
+      <section class="h-panel"><div class="h-panel-head"><h2>Health score</h2><span class="muted small">Pichhle 7 school-din ka kaam</span></div>
+        <div class="h-parts"><div class="h-score">${scoreRing(s.score, true)}<div class="h-score-side"><strong>${s.score ? `${s.score.value}%` : s.liveFrom ? "2 school-din baad score banega" : "School abhi live nahi hua"}</strong>${scoreDelta(s.score)}${s.score?.loss ? `<div class="h-meta">Sabse zyada point yahan kate: <b>${escapeHtml(s.score.loss)}</b></div>` : ""}</div></div>
+        ${(s.score?.parts || [])
+          .filter((p) => p.points)
+          .map((p) => `<div class="h-part"><div class="h-part-top"><span>${escapeHtml(p.label)}</span><b>${p.got}/${p.points}</b></div>${partBar(p.got, p.points)}<small>${escapeHtml(p.detail)}</small></div>`)
+          .join("")}${s.score?.parts.some((p) => !p.points) ? `<small class="muted">Staff attendance app me nahi lagti, isliye uske points baaki hisson me baant diye.</small>` : ""}</div>
+      </section>
+      <section class="h-panel"><div class="h-panel-head"><h2>Setup</h2><span class="h-count">${s.setup.value}%</span></div>
+        ${s.setup.items
+          .map((i) => `<div class="h-setup-item"><i class="${i.got >= i.points ? "" : i.got > 0 ? "part" : "no"}">${i.got >= i.points ? "✓" : i.got > 0 ? "½" : "✕"}</i><div>${escapeHtml(i.label)}<small>${escapeHtml(i.hint)}</small></div><b>${i.got}/${i.points}</b></div>`)
+          .join("")}
+      </section>
+    </div>
     ${healthCallsPanel(basePath, session, "Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
     <div class="h-grid2">
-      <section class="h-panel"><div class="h-panel-head"><h2>Teachers</h2><span class="h-count">${s.teachers.length}</span></div><div class="table-wrap"><table class="h-table"><thead><tr><th>Teacher</th><th>Aakhri baar</th><th>Attendance nahi lagi</th><th>Check-in (5 din)</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
+      <section class="h-panel"><div class="h-panel-head"><h2>Teachers</h2><span class="h-count">${s.teachers.length}</span></div><div class="table-wrap"><table class="h-table"><thead><tr><th>Teacher</th><th>Aakhri kaam</th><th>Attendance nahi lagi</th><th>Check-in (5 din)</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
       <div class="h-wrap">
         <section class="h-panel"><div class="h-panel-head"><h2>Pichhle 7 school-din</h2></div>${chart}</section>
         <section class="h-panel"><div class="h-panel-head"><h2>Features</h2><span class="h-count">${used}/${s.features.length}</span></div><div class="h-feats">${features}</div></section>

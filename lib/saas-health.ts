@@ -4,6 +4,7 @@ import { istDay, parseOps } from "./usage";
 import { closedReason, type SchoolCalendar } from "./calendar";
 import { parseWeekdays } from "./schedule";
 import { staffDayYmd } from "./staff-day";
+import { parseStaffAttendanceSetup } from "./staff-attendance-setup";
 import { isCustomerOrg, logCrm } from "./saas-crm";
 
 /**
@@ -14,15 +15,31 @@ import { isCustomerOrg, logCrm } from "./saas-crm";
 
 const LOOKBACK_DAYS = 30;
 const CALL_SNOOZE_DAYS = 7;
-const ADMIN_AWAY_DAYS = 2;
 const TEACHER_AWAY_DAYS = 3;
-const FEES_QUIET_DAYS = 7;
 const SELF_CHECKIN = new Set(["qr", "location", "beacon"]);
 export const HEALTH_CALL_ACTION = "HEALTH_CALL";
 export const HEALTH_SKIP_ACTION = "HEALTH_SKIP";
 /** Schools the team marked as not real customers; Health does not check them. */
 export const HEALTH_SKIP_KINDS: Record<string, string> = { TEST: "Test school", INTERNAL: "Internal" };
 export const CALL_OUTCOMES = ["Baat ho gayi", "Phone nahi uthaya", "Dikkat thi, theek kar di", "Training chahiye", "Baad me call karna hai"];
+
+/** Things a teacher does in the app that count as work (logging in alone does not). */
+const TEACHER_WORK_OPS = new Set([
+  "markAttendance", "enterMarks", "saveExamMarks", "saveSeriesMarks", "submitExamMarks", "applyLeave",
+  "markStaffAttendanceHere", "scanStaffAttendanceQr", "markTeacherOut", "assignAttendanceCover",
+]);
+/** Office work by area; the office part of the score wants 3+ areas in a week. */
+const OFFICE_WORK: Record<string, string> = {
+  collectFee: "Fees", collectPartialFees: "Fees", collectAllStudentFees: "Fees", issueFeeReceipt: "Fees", assignStudentFees: "Fees", createAdhocInvoice: "Fees", sendFeeReminders: "Fees", sendPayLink: "Fees",
+  markStaffAttendance: "Staff attendance", correctStaffAttendance: "Staff attendance",
+  createStudent: "Admissions", updateStudent: "Admissions", admissionKit: "Admissions", markStudentLeft: "Admissions",
+  saveExpense: "Expenses", saveRecurringExpense: "Expenses",
+  saveTimetableSlot: "Timetable", copyTimetableDay: "Timetable", assignAttendanceCover: "Timetable",
+  publishNotice: "Notices",
+  saveStaffPayroll: "Payroll", recordStaffSalaryPayment: "Payroll", recordStaffSalaryPaymentsBulk: "Payroll", reviseSalary: "Payroll",
+  decideLeave: "Leave",
+  issueDocument: "Documents", issueDocumentBatch: "Documents",
+};
 
 const FEATURES: { label: string; ops: string[] }[] = [
   { label: "Class attendance", ops: ["markAttendance"] },
@@ -64,12 +81,18 @@ export type TeacherHealth = {
 };
 export type AdminHealth = { userId: string; name: string; phone: string; role: string; lastActive: string; awayDays: number; ops7: Record<string, number> };
 export type DayTrend = { day: string; teachersActive: number; teachersTotal: number; classesMarked: number; classesTotal: number };
+export type ScorePart = { key: string; label: string; points: number; got: number; detail: string };
+export type HealthScore = { value: number; prev: number | null; parts: ScorePart[]; loss: string };
+export type SetupItem = { label: string; points: number; got: number; hint: string };
 export type HealthSkip = { orgId: string; name: string; kind: string; label: string; by: string; at: Date };
 export type SchoolHealth = {
   orgId: string;
   skip: HealthSkip | null;
   name: string;
   tone: "red" | "amber" | "green";
+  /** Work done over the last 7 school days, 0-100 (null before the school has 2 live school days). */
+  score: HealthScore | null;
+  setup: { value: number; items: SetupItem[] };
   summary: string[];
   calls: CallItem[];
   fixes: FixItem[];
@@ -170,33 +193,52 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   const windowTo = new Date(`${addDays(today, 1)}T23:59:59Z`);
   const weekAgo = addDays(today, -7);
 
-  const [usage, teachers, office, classes, students, attendance, staffDays, lastPayment, calls] = await Promise.all([
-    prisma.usageDaily.findMany({ where: { orgId, day: { gte: oldest } }, select: { day: true, userId: true, opsJson: true } }),
-    prisma.teacher.findMany({
-      where: { orgId, archivedAt: null },
-      select: { id: true, userId: true, user: { select: { name: true, phone: true } }, classes: { select: { classId: true, classTeacher: true } } },
-    }),
-    prisma.user.findMany({ where: { orgId, role: { portal: "OFFICE" } }, select: { id: true, name: true, phone: true, role: { select: { name: true } } } }),
-    prisma.class.findMany({ where: { orgId, archivedAt: null }, select: { id: true, name: true, section: true } }),
-    prisma.student.findMany({ where: { orgId, leftOn: null }, select: { id: true, classId: true } }),
-    prisma.attendance.findMany({ where: { orgId, date: { gte: windowFrom, lte: windowTo } }, select: { studentId: true, date: true } }),
-    prisma.staffDay.findMany({ where: { orgId, teacherId: { not: null }, date: { gte: windowFrom, lte: windowTo } }, select: { teacherId: true, date: true, inAt: true, inVia: true } }),
-    prisma.payment.findFirst({ where: { orgId }, orderBy: { paidAt: "desc" }, select: { paidAt: true } }),
-    prisma.saasAuditEvent.findMany({
-      where: { orgId, action: HEALTH_CALL_ACTION, createdAt: { gte: new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000) } },
-      orderBy: { createdAt: "desc" },
-      select: { entityId: true, detail: true, actorEmail: true, createdAt: true },
-    }),
-  ]);
+  const [usage, teachers, office, classes, students, attendance, staffDays, payments, lastPayment, calls, staffMembers, feeTemplates, feeStudents, timetable, config, holidayCount] =
+    await Promise.all([
+      prisma.usageDaily.findMany({ where: { orgId, day: { gte: oldest } }, select: { day: true, userId: true, opsJson: true } }),
+      prisma.teacher.findMany({
+        where: { orgId, archivedAt: null },
+        select: { id: true, userId: true, staffMemberId: true, user: { select: { name: true, phone: true } }, classes: { select: { classId: true, classTeacher: true } } },
+      }),
+      prisma.user.findMany({ where: { orgId, role: { portal: "OFFICE" } }, select: { id: true, name: true, phone: true, role: { select: { name: true } } } }),
+      prisma.class.findMany({ where: { orgId, archivedAt: null }, select: { id: true, name: true, section: true } }),
+      prisma.student.findMany({ where: { orgId, leftOn: null }, select: { id: true, classId: true } }),
+      prisma.attendance.findMany({ where: { orgId, date: { gte: windowFrom, lte: windowTo } }, select: { studentId: true, date: true, markedById: true } }),
+      prisma.staffDay.findMany({ where: { orgId, date: { gte: windowFrom, lte: windowTo } }, select: { teacherId: true, staffId: true, date: true, inAt: true, inVia: true } }),
+      prisma.payment.findMany({ where: { orgId, paidAt: { gte: windowFrom } }, select: { paidAt: true } }),
+      prisma.payment.findFirst({ where: { orgId }, orderBy: { paidAt: "desc" }, select: { paidAt: true } }),
+      prisma.saasAuditEvent.findMany({
+        where: { orgId, action: HEALTH_CALL_ACTION, createdAt: { gte: new Date(now.getTime() - LOOKBACK_DAYS * 86_400_000) } },
+        orderBy: { createdAt: "desc" },
+        select: { entityId: true, detail: true, actorEmail: true, createdAt: true },
+      }),
+      prisma.staffMember.findMany({ where: { orgId, archivedAt: null }, select: { id: true } }),
+      prisma.feeTemplate.findMany({ where: { orgId }, select: { classId: true } }),
+      prisma.feeInvoice.findMany({ where: { orgId }, distinct: ["studentId"], select: { studentId: true } }),
+      prisma.timetableSlot.findMany({ where: { orgId }, distinct: ["classId"], select: { classId: true } }),
+      prisma.schoolConfig.findFirst({ where: { orgId }, select: { upiId: true, payGateway: true, razorpayKeyId: true, cashfreeAppId: true, billdeskMerchantId: true, staffAttendanceJson: true } }),
+      prisma.schoolHoliday.count({ where: { orgId } }),
+    ]);
 
+  // ---- Raw activity ----
   const activeDays = new Map<string, Set<string>>();
+  const workDays = new Map<string, Set<string>>();
+  const officeCats = new Map<string, Set<string>>(); // day -> office work categories done that day
   const ops7 = new Map<string, Record<string, number>>();
   const orgOps = new Set<string>();
+  const officeIds = new Set(office.map((u) => u.id));
+  const mark = (m: Map<string, Set<string>>, key: string, day: string) => {
+    if (!m.has(key)) m.set(key, new Set());
+    m.get(key)!.add(day);
+  };
   for (const row of usage) {
-    if (!activeDays.has(row.userId)) activeDays.set(row.userId, new Set());
-    activeDays.get(row.userId)!.add(row.day);
+    mark(activeDays, row.userId, row.day);
     const ops = parseOps(row.opsJson);
-    for (const op of Object.keys(ops)) orgOps.add(op);
+    for (const op of Object.keys(ops)) {
+      orgOps.add(op);
+      if (TEACHER_WORK_OPS.has(op)) mark(workDays, row.userId, row.day);
+      if (officeIds.has(row.userId) && OFFICE_WORK[op]) mark(officeCats, row.day, OFFICE_WORK[op]);
+    }
     if (row.day >= weekAgo) {
       const mine = ops7.get(row.userId) || {};
       for (const [op, n] of Object.entries(ops)) mine[op] = (mine[op] || 0) + n;
@@ -208,19 +250,20 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   const teacherIds = new Set(teachers.map((t) => t.userId));
   const teachersOn = new Map<string, number>();
   for (const [userId, days] of activeDays) if (teacherIds.has(userId)) for (const d of days) teachersOn.set(d, (teachersOn.get(d) || 0) + 1);
-  const liveFrom = [...teachersOn.entries()].filter(([, n]) => n >= liveBar).map(([d]) => d).sort()[0] || "";
+  // A one-off setup day does not count: the bar must hold on at least 2 of the next 3 school days too.
+  const onBar = (d: string) => (teachersOn.get(d) || 0) >= liveBar;
+  const ascending = [...schoolDays].reverse().concat(today);
+  const liveFrom =
+    ascending.find((d, i) => {
+      if (!onBar(d)) return false;
+      const next = ascending.slice(i + 1, i + 4);
+      return next.length < 3 ? next.every(onBar) : next.filter(onBar).length >= 2;
+    }) || "";
   const pastDays = liveFrom ? schoolDays.filter((d) => d >= liveFrom) : [];
   const lastSchoolDay = schoolDays[0] || "";
   const trendDays = pastDays.slice(0, 7);
 
-  const lastActive = (userId: string) => [...(activeDays.get(userId) || [])].sort().pop() || "";
-  const awayDays = (userId: string) => {
-    const last = lastActive(userId);
-    if (last === today) return 0;
-    return pastDays.filter((d) => d > last).length;
-  };
-
-  // Classes that have students; a class is "marked" on a day when any of its students has attendance.
+  // Classes that have students; a class is "marked" on a day when any of its students has attendance (by anyone).
   const classOfStudent = new Map(students.map((s) => [s.id, s.classId]));
   const classesWithStudents = new Set(students.map((s) => s.classId));
   const liveClasses = classes.filter((c) => classesWithStudents.has(c.id));
@@ -229,8 +272,8 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
     const classId = classOfStudent.get(a.studentId);
     if (!classId) continue;
     const day = staffDayYmd(a.date);
-    if (!marked.has(day)) marked.set(day, new Set());
-    marked.get(day)!.add(classId);
+    mark(marked, day, classId);
+    if (a.markedById) mark(workDays, a.markedById, day);
   }
   const unmarkedOn = (day: string) => liveClasses.filter((c) => !marked.get(day)?.has(c.id));
 
@@ -239,25 +282,112 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   for (const t of teachers) for (const tc of t.classes) if (tc.classTeacher) ownerOfClass.set(tc.classId, t.id);
   for (const t of teachers) for (const tc of t.classes) if (!ownerOfClass.has(tc.classId)) ownerOfClass.set(tc.classId, t.id);
   const classLabel = new Map(classes.map((c) => [c.id, className(c)]));
+  // A teacher whose own classes all got marked that day did their job, even if someone else pressed the button.
+  for (const t of teachers) {
+    const own = liveClasses.filter((c) => ownerOfClass.get(c.id) === t.id);
+    if (!own.length) continue;
+    for (const [day, set] of marked) if (own.every((c) => set.has(c.id))) mark(workDays, t.userId, day);
+  }
 
-  // Staff check-ins over the last 5 school days: self (QR / location / beacon) vs marked by the office.
+  // Staff attendance: who has a record each day; self check-ins (QR / location / beacon) count as teacher work.
   const recent5 = new Set(pastDays.slice(0, 5));
   const checkins = new Map<string, { self: number; office: number }>();
+  const staffRecorded = new Map<string, Set<string>>(); // day -> person keys
+  const teacherByTeacherId = new Map(teachers.map((t) => [t.id, t]));
   let schoolUsesSelfCheckin = false;
   for (const s of staffDays) {
+    const key = s.teacherId ? `t:${s.teacherId}` : s.staffId ? `s:${s.staffId}` : "";
+    if (!key) continue;
+    const day = staffDayYmd(s.date);
+    mark(staffRecorded, day, key);
+    // A teacher with no class of their own has no attendance to mark: being at school (recorded) is the work.
+    const noClassTeacher = s.teacherId ? teacherByTeacherId.get(s.teacherId) : undefined;
+    if (noClassTeacher && !liveClasses.some((c) => ownerOfClass.get(c.id) === noClassTeacher.id)) mark(workDays, noClassTeacher.userId, day);
     if (!s.teacherId || !s.inAt) continue;
     const self = SELF_CHECKIN.has(s.inVia);
-    if (self) schoolUsesSelfCheckin = true;
-    if (!recent5.has(staffDayYmd(s.date))) continue;
+    if (self) {
+      schoolUsesSelfCheckin = true;
+      const t = teacherByTeacherId.get(s.teacherId);
+      if (t) mark(workDays, t.userId, day);
+    }
+    if (!recent5.has(day)) continue;
     const c = checkins.get(s.teacherId) || { self: 0, office: 0 };
     if (self) c.self += 1;
     else c.office += 1;
     checkins.set(s.teacherId, c);
   }
+  const linkedStaff = new Set(teachers.map((t) => t.staffMemberId).filter(Boolean));
+  const staffPeople = teachers.length + staffMembers.filter((m) => !linkedStaff.has(m.id)).length;
+  const schoolRecordsStaff = staffDays.length > 0;
+  const feeDays = new Set(payments.map((p) => istDay(p.paidAt)));
 
+  const lastOf = (m: Map<string, Set<string>>, key: string) => [...(m.get(key) || [])].sort().pop() || "";
+  const lastActive = (userId: string) => lastOf(activeDays, userId);
+  const lastWork = (userId: string) => lastOf(workDays, userId);
+  const daysSince = (last: string) => (last === today ? 0 : pastDays.filter((d) => d > last).length);
+
+  // ---- Health score: work done over the last 7 school days ----
+  const scoreFor = (days: string[]): HealthScore | null => {
+    if (days.length < 2) return null;
+    const n = days.length;
+    const classDays = liveClasses.length * n;
+    const markedDays = days.reduce((sum, d) => sum + liveClasses.filter((c) => marked.get(d)?.has(c.id)).length, 0);
+    const staffDaysTotal = staffPeople * n;
+    const staffDaysDone = days.reduce((sum, d) => sum + (staffRecorded.get(d)?.size || 0), 0);
+    const feeTarget = Math.max(1, Math.round((n * 3) / 7));
+    const feeHit = days.filter((d) => feeDays.has(d)).length;
+    const working = teachers.filter((t) => days.some((d) => workDays.get(t.userId)?.has(d))).length;
+    const cats = new Set(days.flatMap((d) => [...(officeCats.get(d) || [])]));
+    const ratio = (a: number, b: number) => (b ? Math.min(1, a / b) : 0);
+    const parts: ScorePart[] = [
+      { key: "attendance", label: "Class attendance", points: 35, got: 35 * ratio(markedDays, classDays), detail: `${markedDays}/${classDays} class-din marked` },
+      { key: "staff", label: "Staff attendance", points: schoolRecordsStaff ? 20 : 0, got: 20 * ratio(staffDaysDone, staffDaysTotal), detail: schoolRecordsStaff ? `${Math.min(staffDaysDone, staffDaysTotal)}/${staffDaysTotal} staff-din record` : "School staff attendance app me nahi lagata (gina nahi)" },
+      { key: "fees", label: "Fees", points: 20, got: 20 * ratio(feeHit, feeTarget), detail: `${feeHit} din fee entry (target ${feeTarget})` },
+      { key: "teachers", label: "Teachers ka kaam", points: 15, got: 15 * ratio(working, teachers.length), detail: `${working}/${teachers.length} teachers ne kaam kiya` },
+      { key: "office", label: "Office ka kaam", points: 10, got: 10 * ratio(cats.size, 3), detail: cats.size ? [...cats].join(", ") : "Kuch nahi" },
+    ];
+    if (!schoolRecordsStaff) parts[1].got = 0;
+    const total = parts.reduce((s, p) => s + p.points, 0);
+    const value = Math.round((parts.reduce((s, p) => s + p.got, 0) / total) * 100);
+    // Re-scale each part to the 100-point view when staff is not counted.
+    const scale = 100 / total;
+    for (const p of parts) {
+      p.points = Math.round(p.points * scale);
+      p.got = Math.round(p.got * scale);
+    }
+    const worst = parts.filter((p) => p.points).sort((a, b) => b.points - b.got - (a.points - a.got))[0];
+    return { value, prev: null, parts, loss: worst && worst.points - worst.got >= 3 ? `${worst.label} (−${worst.points - worst.got})` : "" };
+  };
+  const score = scoreFor(pastDays.slice(0, 7));
+  const prevScore = scoreFor(pastDays.slice(7, 14));
+  if (score && prevScore) score.prev = prevScore.value;
+
+  // ---- Setup score: is the school ready to run on Anekio ----
+  const ratio = (a: number, b: number) => (b ? Math.min(1, a / b) : 0);
+  const templateClasses = new Set(feeTemplates.map((f) => f.classId));
+  const ttClasses = new Set(timetable.map((t) => t.classId));
+  const staffSetup = (() => {
+    const s = parseStaffAttendanceSetup(config?.staffAttendanceJson);
+    return s.qr || s.location || s.beacon;
+  })();
+  const payReady = !!(config?.upiId || (config?.payGateway && config.payGateway !== "NONE" && (config.razorpayKeyId || config.cashfreeAppId || config.billdeskMerchantId)));
+  const goodTeachers = teachers.filter((t) => cleanPhone(t.user.phone) && t.classes.length).length;
+  const officeWorked = office.some((u) => (workDays.get(u.id)?.size || 0) > 0) || officeCats.size > 0;
+  const setupItems: SetupItem[] = [
+    { label: "Classes + students", points: 15, got: 15 * ratio(liveClasses.length, classes.length), hint: `${liveClasses.length}/${classes.length} classes me students` },
+    { label: "Teachers (phone + class)", points: 15, got: 15 * ratio(goodTeachers, teachers.length), hint: `${goodTeachers}/${teachers.length} teachers ready` },
+    { label: "Fee structure", points: 20, got: 10 * ratio(liveClasses.filter((c) => templateClasses.has(c.id)).length, liveClasses.length) + 10 * ratio(feeStudents.length, students.length), hint: `${liveClasses.filter((c) => templateClasses.has(c.id)).length}/${liveClasses.length} classes ka fee plan · ${Math.min(feeStudents.length, students.length)}/${students.length} students ko fees` },
+    { label: "Timetable", points: 10, got: 10 * ratio(liveClasses.filter((c) => ttClasses.has(c.id)).length, liveClasses.length), hint: `${liveClasses.filter((c) => ttClasses.has(c.id)).length}/${liveClasses.length} classes ka routine` },
+    { label: "Staff attendance ka tareeka", points: 10, got: staffSetup ? 10 : 0, hint: staffSetup ? "QR / GPS / beacon set" : "Set nahi" },
+    { label: "School calendar", points: 10, got: (config ? 5 : 0) + (holidayCount >= 3 ? 5 : 0), hint: `${holidayCount} chhuttiyan daali` },
+    { label: "Payment setup", points: 10, got: payReady ? 10 : 0, hint: payReady ? "UPI / gateway juda" : "UPI ya gateway nahi juda" },
+    { label: "Admin app me kaam", points: 10, got: officeWorked ? 10 : 0, hint: officeWorked ? "Office kaam kar raha hai" : "Office ne abhi kaam nahi kiya" },
+  ].map((i) => ({ ...i, got: Math.round(i.got) }));
+  const setup = { value: setupItems.reduce((s, i) => s + i.got, 0), items: setupItems };
+
+  // ---- People rows ----
   const latestCall = new Map<string, HealthCall>();
   for (const c of calls) if (!latestCall.has(c.entityId)) latestCall.set(c.entityId, parseCall(c.detail, c.createdAt, c.actorEmail));
-
   const lastDayUnmarked = pastDays[0] && pastDays[0] === lastSchoolDay ? unmarkedOn(lastSchoolDay) : [];
   const teacherRows: TeacherHealth[] = teachers.map((t) => {
     const c = checkins.get(t.id) || { self: 0, office: 0 };
@@ -266,25 +396,18 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
       name: t.user.name,
       phone: cleanPhone(t.user.phone),
       classes: t.classes.map((tc) => classLabel.get(tc.classId) || "").filter(Boolean),
-      lastActive: lastActive(t.userId),
-      awayDays: awayDays(t.userId),
+      lastActive: lastWork(t.userId),
+      awayDays: daysSince(lastWork(t.userId)),
       unmarkedLastDay: lastDayUnmarked.filter((c2) => ownerOfClass.get(c2.id) === t.id).map(className),
       selfCheckins: c.self,
       officeCheckins: c.office,
     };
   });
   const adminRows: AdminHealth[] = office
-    .map((u) => ({
-      userId: u.id,
-      name: u.name,
-      phone: cleanPhone(u.phone),
-      role: u.role.name,
-      lastActive: lastActive(u.id),
-      awayDays: awayDays(u.id),
-      ops7: ops7.get(u.id) || {},
-    }))
+    .map((u) => ({ userId: u.id, name: u.name, phone: cleanPhone(u.phone), role: u.role.name, lastActive: lastActive(u.id), awayDays: daysSince(lastActive(u.id)), ops7: ops7.get(u.id) || {} }))
     .sort((a, b) => b.lastActive.localeCompare(a.lastActive));
 
+  // ---- Calls: only for people whose missing work costs points ----
   const calls_: CallItem[] = [];
   const fixes: FixItem[] = [];
   const summary: string[] = [];
@@ -302,61 +425,49 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
     }
     item.problems.push(problem);
   };
-  const awayText = (userId: string, n: number, what: string) =>
-    lastActive(userId) ? `${n} school-din se ${what}` : `Ek baar bhi ${what}`;
-  const mainAdmin = adminRows.find((a) => a.lastActive) || adminRows[0];
+  // The admin who actually works (most recent office work), else the most recent login.
+  const officeWorker = [...office].sort((a, b) => lastWork(b.id).localeCompare(lastWork(a.id)) || lastActive(b.id).localeCompare(lastActive(a.id)))[0];
+  const mainAdmin = officeWorker && adminRows.find((a) => a.userId === officeWorker.id);
+  const adminPerson = mainAdmin && { userId: mainAdmin.userId, name: mainAdmin.name, phone: mainAdmin.phone, role: "Admin" as const, detail: mainAdmin.role };
 
-  // A school that never went live, or whose teachers all stopped, is one call to the admin, not a call per teacher.
   const recentTeacherUse = [today, ...pastDays.slice(0, 5)].some((d) => (teachersOn.get(d) || 0) > 0);
   const dormant = !liveFrom || (liveFrom < today && !recentTeacherUse);
+  const lastFeeDay = lastPayment ? istDay(lastPayment.paidAt) : "";
   if (dormant) {
     const lastUse = [...teachersOn.keys()].sort().pop() || "";
     const problem = liveFrom ? `School ne Anekio chalana band kar diya: teachers aakhri baar ${lastUse} ko aaye` : "School ne abhi tak Anekio shuru nahi kiya (teachers app use nahi karte)";
     summary.push(liveFrom ? "Use band" : "Shuru nahi hua");
-    if (mainAdmin) {
-      const person = { userId: mainAdmin.userId, name: mainAdmin.name, phone: mainAdmin.phone, role: "Admin" as const, detail: mainAdmin.role };
-      add(person, "red", problem, "Namaste, Anekio se. Teachers app use nahi kar pa rahe, koi dikkat hai? Hum school aake training de sakte hain.");
+    if (adminPerson) add(adminPerson, "red", problem, "Namaste, Anekio se. Teachers app use nahi kar pa rahe, koi dikkat hai? Hum school aake training de sakte hain.");
+  } else {
+    const part = (key: string) => score?.parts.find((p) => p.key === key);
+    const weak = (key: string, below: number) => {
+      const p = part(key);
+      return !!p && p.points > 0 && p.got / p.points < below;
+    };
+    if (adminPerson && weak("fees", 0.5)) {
+      add(adminPerson, weak("fees", 0.2) ? "red" : "amber", `Fees app me kam ja rahi hai: ${part("fees")!.detail}${lastFeeDay ? ` · aakhri ${lastFeeDay}` : ""}`, "Fees app me entry kam ho rahi hai. Register me likh rahe hain ya app me koi dikkat?");
+      summary.push("Fees entry kam");
     }
-  }
-
-  const lastFeeDay = lastPayment ? istDay(lastPayment.paidAt) : "";
-  if (!dormant) {
-    // Admins
-    const anyAdminActive = adminRows.some((a) => a.awayDays < ADMIN_AWAY_DAYS);
-    for (const a of adminRows) {
-      if (a.awayDays < ADMIN_AWAY_DAYS) continue;
-      // A second admin who never used Anekio is only worth a call when no admin is active.
-      if (!a.lastActive && anyAdminActive) continue;
-      const person = { userId: a.userId, name: a.name, phone: a.phone, role: "Admin" as const, detail: a.role };
-      add(person, "red", awayText(a.userId, a.awayDays, "login nahi kiya"), "Namaste, Anekio se bol raha hoon. Kuch din se app nahi khola, koi dikkat aa rahi hai kya?");
+    if (adminPerson && weak("office", 0.34)) {
+      add(adminPerson, "amber", `Office ka kaam app me kam: ${part("office")!.detail}`, "Office ka kaam (fees, staff attendance, expenses) app me ho raha hai? Kuch sikhana ho toh batayein.");
     }
-    if (!anyAdminActive) summary.push("Koi admin active nahi");
+    if (adminPerson && schoolRecordsStaff && weak("staff", 0.6)) {
+      add(adminPerson, "amber", `Staff attendance poori nahi lag rahi: ${part("staff")!.detail}`, "Staff attendance roz app me lag rahi hai? Teachers ko check-in me dikkat hai?");
+    }
     for (const a of adminRows) {
       const resets = a.ops7.adminSetPassword || 0;
       if (resets < 3) continue;
-      const person = { userId: a.userId, name: a.name, phone: a.phone, role: "Admin" as const, detail: a.role };
-      add(person, "amber", `Is hafte ${resets} baar teachers ka password reset kiya`, "Teachers ka password baar-baar reset ho raha hai. Kisi ko login me dikkat hai? Hum help kar dete hain.");
-    }
-    if (mainAdmin && liveFrom <= addDays(today, -FEES_QUIET_DAYS) && (!lastFeeDay || lastFeeDay < addDays(today, -FEES_QUIET_DAYS))) {
-      const person = { userId: mainAdmin.userId, name: mainAdmin.name, phone: mainAdmin.phone, role: "Admin" as const, detail: mainAdmin.role };
-      add(person, "amber", lastFeeDay ? `${FEES_QUIET_DAYS}+ din se fees entry nahi (aakhri ${lastFeeDay})` : "Ek bhi fees entry nahi", "Fees app me entry nahi ho rahi. Register me likh rahe hain ya app me koi dikkat?");
-      summary.push("Fees entry ruki hui");
+      add({ userId: a.userId, name: a.name, phone: a.phone, role: "Admin", detail: a.role }, "amber", `Is hafte ${resets} baar teachers ka password reset kiya`, "Teachers ka password baar-baar reset ho raha hai. Kisi ko login me dikkat hai? Hum help kar dete hain.");
     }
 
-    // Teachers
     for (const t of teacherRows) {
       const person = { userId: t.userId, name: t.name, phone: t.phone, role: "Teacher" as const, detail: t.classes.length ? t.classes.join(", ") : "Koi class nahi" };
       if (t.awayDays >= TEACHER_AWAY_DAYS) {
-        add(person, "red", awayText(t.userId, t.awayDays, "app nahi khola"), "Namaste, Anekio se. App me login ho raha hai? Attendance lagane me koi dikkat?");
+        add(person, "red", t.lastActive ? `${t.awayDays} school-din se koi kaam nahi (na attendance, na check-in)` : "Live hone ke baad koi kaam nahi kiya", "Namaste, Anekio se. App me login ho raha hai? Attendance lagane me koi dikkat?");
       }
       if (t.unmarkedLastDay.length) {
         const twoDays = pastDays[1] ? unmarkedOn(pastDays[1]).some((c) => t.unmarkedLastDay.includes(className(c))) : false;
-        add(
-          person,
-          twoDays ? "red" : "amber",
-          `${t.unmarkedLastDay.join(", ")} ki attendance ${twoDays ? "2 school-din se" : `${lastSchoolDay} ko`} nahi lagi`,
-          `${t.unmarkedLastDay.join(", ")} ki attendance app me nahi lagi. Koi dikkat thi?`
-        );
+        add(person, twoDays ? "red" : "amber", `${t.unmarkedLastDay.join(", ")} ki attendance ${twoDays ? "2 school-din se" : `${lastSchoolDay} ko`} nahi lagi`, `${t.unmarkedLastDay.join(", ")} ki attendance app me nahi lagi. Koi dikkat thi?`);
       }
       if (schoolUsesSelfCheckin && t.selfCheckins === 0 && t.officeCheckins >= 3) {
         add(person, "amber", `Khud check-in nahi karte, office ne ${t.officeCheckins} baar lagaya`, "Aap app se khud check-in kar paa rahe hain? Phone me location on hai?");
@@ -365,33 +476,44 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
       if (!t.classes.length) fixes.push({ orgId, school: org.schoolName, problem: `${t.name} (teacher): koi class assign nahi` });
     }
     for (const c of liveClasses) if (!ownerOfClass.has(c.id)) fixes.push({ orgId, school: org.schoolName, problem: `Class ${className(c)}: koi teacher nahi` });
-    for (const a of adminRows) if (!a.phone && a.lastActive) fixes.push({ orgId, school: org.schoolName, problem: `${a.name} (admin): phone number nahi hai ya galat hai` });
+    if (mainAdmin && !mainAdmin.phone) fixes.push({ orgId, school: org.schoolName, problem: `${mainAdmin.name} (admin): phone number nahi hai ya galat hai` });
 
     if (liveFrom === today) summary.push("Aaj live hua");
     if (lastDayUnmarked.length) summary.push(`${plural(lastDayUnmarked.length, "class", "classes")} ki attendance nahi lagi (${lastSchoolDay})`);
-    const awayTeachers = teacherRows.filter((t) => t.awayDays >= TEACHER_AWAY_DAYS).length;
-    if (awayTeachers) summary.push(`${plural(awayTeachers, "teacher")} ${TEACHER_AWAY_DAYS}+ school-din se gayab`);
-    const awayAdmins = adminRows.filter((a) => a.lastActive && a.awayDays >= ADMIN_AWAY_DAYS).length;
-    if (awayAdmins) summary.push(`${plural(awayAdmins, "admin")} ${ADMIN_AWAY_DAYS}+ school-din se nahi aaye`);
+    const idle = teacherRows.filter((t) => t.awayDays >= TEACHER_AWAY_DAYS).length;
+    if (idle) summary.push(`${plural(idle, "teacher")} ${TEACHER_AWAY_DAYS}+ din se koi kaam nahi`);
+    if (score?.prev != null && score.prev - score.value >= 15) summary.push(`Score ${score.prev - score.value} gira`);
   }
 
   const trend: DayTrend[] = trendDays.map((day) => ({
     day,
-    teachersActive: teachers.filter((t) => activeDays.get(t.userId)?.has(day)).length,
+    teachersActive: teachers.filter((t) => workDays.get(t.userId)?.has(day)).length,
     teachersTotal: teachers.length,
     classesMarked: liveClasses.filter((c) => marked.get(day)?.has(c.id)).length,
     classesTotal: liveClasses.length,
   }));
 
   const open = calls_.filter((c) => !c.snoozed);
-  // Already called this week but not fixed yet: keep it amber, not green.
-  const tone = open.some((c) => c.tone === "red") ? "red" : calls_.length ? "amber" : "green";
+  let tone: SchoolHealth["tone"];
+  if (dormant) tone = "red";
+  else if (score) {
+    tone = score.value >= 80 ? "green" : score.value >= 60 ? "amber" : "red";
+    if (tone === "green" && score.prev != null && score.prev - score.value >= 15) tone = "amber";
+    // Class attendance is the daily core: a school missing much of it is never "green", whatever the other parts say.
+    const att = score.parts.find((p) => p.key === "attendance");
+    if (tone === "green" && att && att.points && att.got / att.points < 0.6) {
+      tone = "amber";
+      summary.push(`Attendance sirf ${Math.round((att.got / att.points) * 100)}% lagi`);
+    }
+  } else tone = open.some((c) => c.tone === "red") ? "red" : calls_.length ? "amber" : "green";
   calls_.sort((a, b) => Number(a.snoozed) - Number(b.snoozed) || (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1) || (a.person.role === b.person.role ? 0 : a.person.role === "Admin" ? -1 : 1));
   return {
     orgId,
     skip,
     name: org.schoolName,
     tone,
+    score,
+    setup,
     summary,
     calls: calls_,
     fixes,
