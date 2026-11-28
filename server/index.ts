@@ -1389,6 +1389,10 @@ app.post(["/crm/demos/:id/complete", "/anekio-admin/crm/demos/:id/complete"], (r
   if (!adminRouteRequest(req)) return next();
   return handleCrm(req, res, "demo-complete", String(req.params.id || ""));
 });
+app.post(["/health/skip", "/anekio-admin/health/skip"], (req, res, next) => {
+  if (!adminRouteRequest(req)) return next();
+  return handleCrm(req, res, "health-skip", String(req.body?.orgId || ""));
+});
 app.post(["/health/call", "/anekio-admin/health/call"], (req, res, next) => {
   if (!adminRouteRequest(req)) return next();
   return handleCrm(req, res, "health-call", String(req.body?.orgId || ""));

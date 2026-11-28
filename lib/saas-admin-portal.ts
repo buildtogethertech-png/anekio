@@ -8,7 +8,7 @@ import { activeStudents, onFreeTrial, paidSeats, SEAT_STEP, seatSlab } from "./s
 import { couponLabel, couponProblem, monthsForCycle, quotePrice, validityLabel } from "./saas-quote";
 import { getAppVersionRules } from "./app-version";
 import { istDay, usageSummary } from "./usage";
-import { CALL_OUTCOMES, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type SchoolHealth } from "./saas-health";
+import { CALL_OUTCOMES, HEALTH_SKIP_KINDS, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type HealthSkip, type SchoolHealth } from "./saas-health";
 import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
 function escapeHtml(value: unknown) {
@@ -226,6 +226,25 @@ function healthFixesPanel(fixes: FixItem[], showSchool: boolean) {
     .join("")}</ul></div></section>`;
 }
 
+function healthSkipForm(basePath: string, session: SaasAdminSession, orgId: string, kind: string, label: string, primary = false) {
+  return `<form method="post" action="${basePath}/health/skip" style="display:inline">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><input type="hidden" name="kind" value="${escapeHtml(kind)}"><button class="btn${primary ? " primary" : ""}">${escapeHtml(label)}</button></form>`;
+}
+
+function healthSkipControl(basePath: string, session: SaasAdminSession, orgId: string, skip: HealthSkip | null) {
+  if (skip) {
+    return `<section class="panel"><div class="panel-body actions" style="align-items:center;justify-content:space-between"><div>🧪 <strong>${escapeHtml(skip.label)}</strong> · Health is school ko check nahi karta. <span class="muted small">(${escapeHtml(skip.by)}, ${escapeHtml(dateLabel(skip.at))})</span></div>${healthSkipForm(basePath, session, orgId, "", "Wapas Health me lao", true)}</div></section>`;
+  }
+  const options = Object.entries(HEALTH_SKIP_KINDS).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
+  return `<details class="hdone" style="margin-bottom:6px"><summary class="btn">🧪 Test / Internal hai? Health se hatao</summary><form method="post" action="${basePath}/health/skip">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><select name="kind" required>${options}</select><button class="btn primary">Health se hatao</button><span class="muted small">Calls aur alerts band ho jaayenge. Kabhi bhi wapas la sakte ho.</span></form></details>`;
+}
+
+function healthSkippedPanel(basePath: string, session: SaasAdminSession, skipped: HealthSkip[]) {
+  if (!skipped.length) return "";
+  return `<section class="panel"><div class="panel-head"><h2>🧪 Test / Internal schools</h2><span class="muted small">Health inhe check nahi karta</span></div><div class="table-wrap"><table><tbody>${skipped
+    .map((k) => `<tr><td><a href="${baseUrl(basePath, { view: "health", id: k.orgId })}"><strong>${escapeHtml(k.name)}</strong></a><div class="muted small">${escapeHtml(k.label)} · ${escapeHtml(k.by)}, ${escapeHtml(dateLabel(k.at))}</div></td><td class="num">${healthSkipForm(basePath, session, k.orgId, "", "Wapas lao")}</td></tr>`)
+    .join("")}</tbody></table></div></section>`;
+}
+
 function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: Awaited<ReturnType<typeof healthOverview>>) {
   const cards = data.schools
     .map((s) => {
@@ -242,7 +261,8 @@ function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: A
     ${data.schools.length ? `<section class="hcards">${cards}</section>` : empty("Koi school nahi", "Jin schools me teachers hain aur pichhle 30 din me use hua, wo yahan dikhenge.")}
     ${healthCallsPanel(basePath, session, "📞 Aaj call karo", open, true, "Aaj kisi ko call karne ki zaroorat nahi.")}
     ${done.length ? healthCallsPanel(basePath, session, "✅ Pichhle 7 din me call ho chuki", done, true, "") : ""}
-    ${healthFixesPanel(data.schools.flatMap((s) => s.fixes), true)}`;
+    ${healthFixesPanel(data.schools.flatMap((s) => s.fixes), true)}
+    ${healthSkippedPanel(basePath, session, data.skipped)}`;
 }
 
 function healthDetailHtml(basePath: string, session: SaasAdminSession, s: SchoolHealth, today: string) {
@@ -276,7 +296,8 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
   const features = s.features.map((f) => `<span class="badge ${f.used ? "positive" : ""}">${f.used ? "✅" : "❌"} ${escapeHtml(f.label)}</span>`).join(" ");
   const sub = `Aakhri school-din: ${s.lastSchoolDay ? dateLabel(s.lastSchoolDay) : "—"} · Aakhri fees entry: ${s.lastFeeDay ? dateLabel(s.lastFeeDay) : "kabhi nahi"}`;
   return `${HEALTH_CSS}<div class="small" style="margin-bottom:10px"><a class="muted" href="${baseUrl(basePath, { view: "health" })}">← Saare schools</a></div>
-    ${pageHead(s.name, sub, healthBadge(s.tone))}
+    ${pageHead(s.name, sub, s.skip ? `<span class="badge">🧪 ${escapeHtml(s.skip.label)}</span>` : healthBadge(s.tone))}
+    ${healthSkipControl(basePath, session, s.orgId, s.skip)}
     ${healthCallsPanel(basePath, session, "📞 Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
     <section class="panel"><div class="panel-head"><h2>Features (30 din)</h2></div><div class="panel-body hchips">${features}</div></section>
     <div class="split">

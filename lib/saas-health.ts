@@ -19,6 +19,9 @@ const TEACHER_AWAY_DAYS = 3;
 const FEES_QUIET_DAYS = 7;
 const SELF_CHECKIN = new Set(["qr", "location", "beacon"]);
 export const HEALTH_CALL_ACTION = "HEALTH_CALL";
+export const HEALTH_SKIP_ACTION = "HEALTH_SKIP";
+/** Schools the team marked as not real customers; Health does not check them. */
+export const HEALTH_SKIP_KINDS: Record<string, string> = { TEST: "Test school", INTERNAL: "Internal" };
 export const CALL_OUTCOMES = ["Baat ho gayi", "Phone nahi uthaya", "Dikkat thi, theek kar di", "Training chahiye", "Baad me call karna hai"];
 
 const FEATURES: { label: string; ops: string[] }[] = [
@@ -61,8 +64,10 @@ export type TeacherHealth = {
 };
 export type AdminHealth = { userId: string; name: string; phone: string; role: string; lastActive: string; awayDays: number; ops7: Record<string, number> };
 export type DayTrend = { day: string; teachersActive: number; teachersTotal: number; classesMarked: number; classesTotal: number };
+export type HealthSkip = { orgId: string; name: string; kind: string; label: string; by: string; at: Date };
 export type SchoolHealth = {
   orgId: string;
+  skip: HealthSkip | null;
   name: string;
   tone: "red" | "amber" | "green";
   summary: string[];
@@ -114,9 +119,29 @@ async function trackedOrgs(today: string) {
     prisma.usageDaily.groupBy({ by: ["orgId"], where: { day: { gte: since } } }),
     prisma.teacher.groupBy({ by: ["orgId"], where: { archivedAt: null }, _count: { _all: true } }),
   ]);
+  const skips = await healthSkips(new Map(orgs.map((o) => [o.id, o.schoolName])));
   const usedIds = new Set(used.map((u) => u.orgId).filter(Boolean));
   const withTeachers = new Set(teacherCounts.filter((t) => t._count._all > 0).map((t) => t.orgId));
-  return orgs.filter((o) => o.lifecycle !== "LEAD" && isCustomerOrg(o) && usedIds.has(o.id) && withTeachers.has(o.id));
+  const tracked = orgs.filter((o) => o.lifecycle !== "LEAD" && isCustomerOrg(o) && usedIds.has(o.id) && withTeachers.has(o.id) && !skips.has(o.id));
+  return { tracked, skipped: [...skips.values()].sort((a, b) => a.name.localeCompare(b.name)) };
+}
+
+/** Latest Test / Internal mark per school (an empty kind clears it). */
+async function healthSkips(names: Map<string, string>, orgId?: string) {
+  const events = await prisma.saasAuditEvent.findMany({
+    where: { action: HEALTH_SKIP_ACTION, ...(orgId ? { orgId } : {}) },
+    orderBy: { createdAt: "desc" },
+    select: { orgId: true, detail: true, actorEmail: true, createdAt: true },
+  });
+  const seen = new Set<string>();
+  const out = new Map<string, HealthSkip>();
+  for (const e of events) {
+    if (!e.orgId || seen.has(e.orgId)) continue;
+    seen.add(e.orgId);
+    if (!HEALTH_SKIP_KINDS[e.detail] || !names.has(e.orgId)) continue;
+    out.set(e.orgId, { orgId: e.orgId, name: names.get(e.orgId)!, kind: e.detail, label: HEALTH_SKIP_KINDS[e.detail], by: e.actorEmail, at: e.createdAt });
+  }
+  return out;
 }
 
 async function calendarFor(orgId: string): Promise<SchoolCalendar> {
@@ -128,7 +153,7 @@ async function calendarFor(orgId: string): Promise<SchoolCalendar> {
   return { weekdays: parseWeekdays(config?.weekdays), holidays };
 }
 
-async function schoolHealth(org: { id: string; schoolName: string }, today: string, now: Date): Promise<SchoolHealth> {
+async function schoolHealth(org: { id: string; schoolName: string }, today: string, now: Date, skip: HealthSkip | null = null): Promise<SchoolHealth> {
   const orgId = org.id;
   const cal = await calendarFor(orgId);
   // Completed school days before today, most recent first.
@@ -361,6 +386,7 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
   calls_.sort((a, b) => Number(a.snoozed) - Number(b.snoozed) || (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1) || (a.person.role === b.person.role ? 0 : a.person.role === "Admin" ? -1 : 1));
   return {
     orgId,
+    skip,
     name: org.schoolName,
     tone,
     summary,
@@ -378,11 +404,11 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
 export async function healthOverview(now = new Date()) {
   const today = istDay(now);
   return runWithoutTenant(async () => {
-    const orgs = await trackedOrgs(today);
-    const schools = await Promise.all(orgs.map((o) => schoolHealth(o, today, now)));
+    const { tracked, skipped } = await trackedOrgs(today);
+    const schools = await Promise.all(tracked.map((o) => schoolHealth(o, today, now)));
     const rank = { red: 0, amber: 1, green: 2 };
     schools.sort((a, b) => rank[a.tone] - rank[b.tone] || a.name.localeCompare(b.name));
-    return { today, schools };
+    return { today, schools, skipped };
   });
 }
 
@@ -391,7 +417,8 @@ export async function schoolHealthDetail(orgId: string, now = new Date()) {
   return runWithoutTenant(async () => {
     const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true, schoolName: true } });
     if (!org) return null;
-    return schoolHealth(org, today, now);
+    const skip = (await healthSkips(new Map([[org.id, org.schoolName]]), org.id)).get(org.id) || null;
+    return schoolHealth(org, today, now, skip);
   });
 }
 
@@ -403,4 +430,11 @@ export async function logHealthCall(orgId: string, input: { userId?: unknown; ou
   const note = String(input.note || "").trim().slice(0, 500);
   const name = String(input.name || "").trim().slice(0, 80);
   return logCrm(actorEmail, HEALTH_CALL_ACTION, { orgId, entityType: "USER", entityId: userId, detail: JSON.stringify({ outcome, note, name }) });
+}
+
+export async function setHealthSkip(orgId: string, kind: string, actorEmail: string) {
+  if (kind && !HEALTH_SKIP_KINDS[kind]) throw new Error("Pick Test school or Internal.");
+  const org = await prisma.saasOrg.findUnique({ where: { id: orgId }, select: { id: true } });
+  if (!org) throw new Error("School not found.");
+  return logCrm(actorEmail, HEALTH_SKIP_ACTION, { orgId, entityType: "ORGANISATION", entityId: orgId, detail: kind });
 }
