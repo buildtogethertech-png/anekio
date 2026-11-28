@@ -75,6 +75,9 @@ export type SchoolHealth = {
   fixes: FixItem[];
   lastSchoolDay: string;
   lastFeeDay: string;
+  /** First day 30% of teachers used Anekio ("" = not live yet). */
+  liveFrom: string;
+  teachersToday: number;
   teachers: TeacherHealth[];
   admins: AdminHealth[];
   trend: DayTrend[];
@@ -393,6 +396,8 @@ async function schoolHealth(org: { id: string; schoolName: string }, today: stri
     calls: calls_,
     fixes,
     lastSchoolDay,
+    liveFrom,
+    teachersToday: teachers.filter((t) => activeDays.get(t.userId)?.has(today)).length,
     lastFeeDay,
     teachers: teacherRows.sort((a, b) => b.awayDays - a.awayDays || a.name.localeCompare(b.name)),
     admins: adminRows,

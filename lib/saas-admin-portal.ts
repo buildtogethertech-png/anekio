@@ -149,7 +149,85 @@ function empty(title: string, body: string, action = "") {
 
 /* ---------- Health: who to call today ---------- */
 
-const HEALTH_CSS = `<style>.hcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:14px}.hcard{display:block;background:#fff;border:1px solid var(--line);border-left:5px solid #d0d5dd;border-radius:13px;padding:16px;box-shadow:var(--shadow)}.hcard.red{border-left-color:var(--red)}.hcard.amber{border-left-color:#f79009}.hcard.green{border-left-color:var(--green)}.hcard h3{margin:8px 0 6px;font-size:16px}.hcard ul{margin:0;padding-left:18px;color:var(--muted);font-size:13px}.hcall{padding:16px 19px;border-top:1px solid var(--line)}.hcall:first-child{border-top:0}.hcall.red{background:linear-gradient(90deg,var(--redbg),#fff 40%)}.hcall-top{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.hcall-top strong{font-size:15px}.hprob{margin:8px 0;padding-left:18px}.hsay{background:#f8fafc;border:1px dashed var(--line);border-radius:9px;padding:8px 10px;font-size:13px;margin:8px 0}.hdone summary{list-style:none}.hdone summary::-webkit-details-marker{display:none}.hdone[open] summary{background:#eef2ff}.hdone form{margin-top:10px;display:grid;gap:8px;max-width:420px}.hdone select,.hdone textarea{border:1px solid #d0d5dd;border-radius:9px;padding:9px;width:100%}.hchips{display:flex;flex-wrap:wrap;gap:6px}.hbar{height:8px;background:#eef2ff;border-radius:99px;overflow:hidden;min-width:80px}.hbar b{display:block;height:100%;background:var(--brand)}@media(max-width:720px){.hcall .actions .btn{flex:1}}</style>`;
+const HEALTH_CSS = `<style>
+.h-wrap{display:grid;gap:18px}
+.h-top{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap}
+.h-top h1{margin:0;font-size:28px;letter-spacing:-.025em}.h-top p{margin:6px 0 0;color:var(--muted)}
+.h-date{font-size:12px;font-weight:700;color:var(--muted);background:#fff;border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.h-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.h-kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;display:flex;align-items:center;gap:12px}
+.h-kpi i{font-style:normal;width:38px;height:38px;border-radius:11px;display:grid;place-items:center;font-size:18px;background:#f2f4f7}
+.h-kpi.red i{background:var(--redbg)}.h-kpi.amber i{background:var(--amberbg)}.h-kpi.green i{background:var(--greenbg)}
+.h-kpi b{display:block;font-size:22px;letter-spacing:-.02em;line-height:1.1}.h-kpi span{font-size:12px;color:var(--muted);font-weight:650}
+.h-sec{display:flex;align-items:center;justify-content:space-between;margin:6px 2px -6px}.h-sec h2{margin:0;font-size:15px}.h-sec span{font-size:12px;color:var(--muted)}
+.h-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+.h-card{display:grid;gap:12px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;transition:box-shadow .15s,transform .15s}
+.h-card:hover{box-shadow:var(--shadow);transform:translateY(-1px)}
+.h-card-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.h-card-head strong{font-size:15px;line-height:1.3}
+.h-meter{display:grid;gap:5px}.h-meter-row{display:flex;justify-content:space-between;font-size:12px;color:var(--muted)}.h-meter-row b{color:var(--ink);font-weight:750}
+.h-track{height:6px;background:#eef0f4;border-radius:99px;overflow:hidden}.h-track b{display:block;height:100%;border-radius:99px;background:var(--green)}
+.h-track b.mid{background:#f79009}.h-track b.low{background:var(--red)}
+.h-notes{display:flex;flex-wrap:wrap;gap:6px}
+.h-note{font-size:11.5px;font-weight:650;color:#475467;background:#f2f4f7;border-radius:7px;padding:3px 8px}
+.h-card-foot{display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:10px;font-size:12px;font-weight:750}
+.h-card-foot span{color:var(--muted);font-weight:600}
+.h-pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:4px 10px;font-size:11.5px;font-weight:800;white-space:nowrap}
+.h-pill:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.h-pill.red{color:var(--red);background:var(--redbg)}.h-pill.amber{color:var(--amber);background:var(--amberbg)}.h-pill.green{color:var(--green);background:var(--greenbg)}.h-pill.gray{color:#475467;background:#f2f4f7}
+.h-panel{background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.h-panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 18px;border-bottom:1px solid var(--line)}
+.h-panel-head h2{margin:0;font-size:15px}.h-count{font-size:12px;font-weight:800;color:var(--muted);background:#f2f4f7;border-radius:999px;padding:3px 9px}
+.h-call{display:grid;grid-template-columns:auto 1fr auto;gap:14px;padding:16px 18px;border-top:1px solid var(--line);align-items:start}
+.h-call:first-of-type{border-top:0}.h-call.done{opacity:.72}
+.h-av{width:40px;height:40px;border-radius:12px;display:grid;place-items:center;font-weight:800;font-size:14px;color:#fff;background:#98a2b3}
+.h-av.red{background:linear-gradient(135deg,#f04438,#d92d20)}.h-av.amber{background:linear-gradient(135deg,#fdb022,#f79009)}.h-av.done{background:#d0d5dd}
+.h-who{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.h-who strong{font-size:15px}
+.h-meta{font-size:12.5px;color:var(--muted);margin-top:2px}
+.h-probs{display:grid;gap:5px;margin:9px 0 0;padding:0;list-style:none}
+.h-probs li{display:flex;gap:8px;font-size:13.5px;line-height:1.4}.h-probs li:before{content:"";flex:none;width:6px;height:6px;border-radius:50%;margin-top:7px;background:var(--red)}
+.h-call.amber .h-probs li:before{background:#f79009}.h-call.done .h-probs li:before{background:#98a2b3}
+.h-say{margin-top:9px;font-size:12.5px;color:#475467;background:#f8fafc;border-left:3px solid #c7d2fe;border-radius:0 8px 8px 0;padding:7px 10px}
+.h-last{margin-top:8px;font-size:12px;color:var(--muted)}.h-last b{color:#344054}
+.h-acts{display:flex;gap:8px;align-items:flex-start;flex-wrap:wrap;justify-content:flex-end}
+.h-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 13px;border-radius:10px;border:1px solid #d0d5dd;background:#fff;font-weight:750;font-size:13px;cursor:pointer;color:var(--ink)}
+.h-btn:hover{background:#f8fafc}.h-btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}.h-btn.primary:hover{background:#4338ca}
+.h-btn.wa{color:#067647;border-color:#abefc6;background:#f6fef9}.h-btn.ghost{border-color:transparent;color:var(--muted)}
+.h-done{grid-column:2/-1}.h-done summary{list-style:none;display:inline-flex}.h-done summary::-webkit-details-marker{display:none}
+.h-done form{margin-top:10px;display:grid;grid-template-columns:200px 1fr auto;gap:8px;align-items:start;background:#f8fafc;border:1px solid var(--line);border-radius:12px;padding:10px}
+.h-done select,.h-done textarea,.h-skip select{border:1px solid #d0d5dd;border-radius:9px;padding:8px 10px;background:#fff;width:100%;font-size:13px}
+.h-done textarea{min-height:36px;height:36px;resize:vertical}
+.h-empty{padding:34px 18px;text-align:center;color:var(--muted)}.h-empty b{display:block;font-size:22px;margin-bottom:4px}
+.h-fix{display:flex;gap:10px;align-items:center;padding:11px 18px;border-top:1px solid var(--line);font-size:13.5px}.h-fix:first-of-type{border-top:0}
+.h-fix i{font-style:normal;width:26px;height:26px;border-radius:8px;display:grid;place-items:center;background:var(--amberbg);font-size:13px}
+.h-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;border-top:1px solid var(--line)}.h-row:first-of-type{border-top:0}
+.h-person{display:flex;align-items:center;gap:11px;min-width:0}.h-person .h-av{width:34px;height:34px;border-radius:10px;font-size:12px}
+.h-person strong{display:block;font-size:14px}.h-person span{display:block;font-size:12px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.h-head{background:linear-gradient(135deg,#fff,#f7f7ff);border:1px solid var(--line);border-radius:16px;padding:20px 22px;display:grid;gap:14px}
+.h-head-top{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.h-head h1{margin:6px 0 4px;font-size:26px;letter-spacing:-.025em}.h-back{font-size:12.5px;font-weight:700;color:var(--muted)}
+.h-skip summary{list-style:none}.h-skip summary::-webkit-details-marker{display:none}
+.h-skip form{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.h-skip select{width:auto}
+.h-banner{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:12px;padding:12px 14px;font-size:13.5px}
+.h-grid2{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(280px,1fr);gap:18px;align-items:start}
+.h-table{width:100%;border-collapse:collapse}.h-table th{padding:10px 18px;text-align:left;color:var(--muted);background:#fafbfc;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+.h-table td{padding:11px 18px;border-top:1px solid var(--line);vertical-align:middle;font-size:13.5px}
+.h-seen{font-size:12px;font-weight:750;border-radius:7px;padding:3px 8px;background:var(--greenbg);color:var(--green);white-space:nowrap}
+.h-seen.mid{background:var(--amberbg);color:var(--amber)}.h-seen.low{background:var(--redbg);color:var(--red)}
+.h-chart{display:flex;align-items:flex-end;gap:10px;height:150px;padding:18px 18px 8px}
+.h-col{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;height:100%;justify-content:flex-end}
+.h-bars{display:flex;gap:3px;align-items:flex-end;height:100%;width:100%;justify-content:center}
+.h-bars b{width:40%;max-width:14px;border-radius:4px 4px 2px 2px;background:var(--brand);min-height:3px}.h-bars b.att{background:#a5b4fc}
+.h-col span{font-size:10.5px;color:var(--muted);font-weight:700}
+.h-legend{display:flex;gap:14px;padding:0 18px 14px;font-size:11.5px;color:var(--muted)}.h-legend i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-right:5px;background:var(--brand)}.h-legend i.att{background:#a5b4fc}
+.h-feats{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:14px 18px}
+.h-feat{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;font-weight:650}
+.h-feat i{font-style:normal;width:20px;height:20px;border-radius:6px;display:grid;place-items:center;font-size:11px;background:var(--greenbg);color:var(--green)}
+.h-feat.off{color:var(--muted);border-style:dashed;background:#fcfcfd}.h-feat.off i{background:#f2f4f7;color:#98a2b3}
+.h-chips{display:flex;flex-wrap:wrap;gap:5px}.h-chip{font-size:11.5px;font-weight:700;border-radius:7px;padding:3px 8px;background:#eef2ff;color:#3730a3}
+@media(max-width:1200px){.h-grid2{grid-template-columns:1fr}}
+@media(max-width:980px){.h-kpis{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:720px){.h-call{grid-template-columns:auto 1fr}.h-acts{grid-column:1/-1;justify-content:stretch}.h-acts>*{flex:1}.h-acts .h-btn,.h-done summary{width:100%}.h-done{grid-column:1/-1}.h-done form{grid-template-columns:1fr}.h-table th:nth-child(4),.h-table td:nth-child(4){display:none}.h-head h1{font-size:22px}}
+</style>`;
 
 const HEALTH_OP_LABELS: Record<string, string> = {
   markAttendance: "Class attendance",
@@ -174,8 +252,15 @@ const HEALTH_OP_LABELS: Record<string, string> = {
   saveStaffPayroll: "Payroll",
 };
 
-function healthBadge(tone: "red" | "amber" | "green") {
-  return tone === "red" ? `<span class="badge danger">🔴 Call karo</span>` : tone === "amber" ? `<span class="badge warning">🟡 Dhyan do</span>` : `<span class="badge positive">🟢 Theek</span>`;
+const TONE_LABEL = { red: "Call karo", amber: "Dhyan do", green: "Theek" } as const;
+
+function healthPill(tone: "red" | "amber" | "green" | "gray", label?: string) {
+  return `<span class="h-pill ${tone}">${escapeHtml(label || (tone === "gray" ? "" : TONE_LABEL[tone]))}</span>`;
+}
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  return escapeHtml(((parts[0]?.[0] || "") + (parts.length > 1 ? parts[parts.length - 1][0] : parts[0]?.[1] || "")).toUpperCase() || "?");
 }
 
 function daysAgoLabel(day: string, today: string) {
@@ -185,97 +270,140 @@ function daysAgoLabel(day: string, today: string) {
   return diff === 1 ? "Kal" : `${diff} din pehle`;
 }
 
+function seenClass(day: string, today: string) {
+  if (!day) return "low";
+  const diff = Math.round((Date.parse(`${today}T00:00:00Z`) - Date.parse(`${day}T00:00:00Z`)) / 86_400_000);
+  return diff <= 1 ? "" : diff <= 3 ? "mid" : "low";
+}
+
+function meter(label: string, a: number, b: number) {
+  const pct = b ? Math.round((a / b) * 100) : 0;
+  const cls = pct >= 80 ? "" : pct >= 50 ? "mid" : "low";
+  return `<div class="h-meter"><div class="h-meter-row"><span>${escapeHtml(label)}</span><b>${a}/${b}</b></div><div class="h-track"><b class="${cls}" style="width:${pct}%"></b></div></div>`;
+}
+
 function healthCallRow(basePath: string, session: SaasAdminSession, c: CallItem, showSchool: boolean) {
   const detail = c.person.detail === c.person.role ? "" : c.person.detail;
-  const who = [c.person.role, detail, showSchool ? c.school : ""].filter(Boolean).map(escapeHtml).join(" · ");
+  const meta = [c.person.role, detail, showSchool ? c.school : ""].filter(Boolean).map(escapeHtml).join(" · ");
+  const tone = c.snoozed ? "done" : c.tone;
   const last = c.lastCall
-    ? `<div class="muted small">Pichhli call: ${escapeHtml(dateLabel(c.lastCall.at))} · ${escapeHtml(c.lastCall.outcome)}${c.lastCall.note ? ` · “${escapeHtml(c.lastCall.note)}”` : ""} (${escapeHtml(c.lastCall.by)})</div>`
+    ? `<div class="h-last">Pichhli call ${escapeHtml(dateLabel(c.lastCall.at))}: <b>${escapeHtml(c.lastCall.outcome)}</b>${c.lastCall.note ? ` · “${escapeHtml(c.lastCall.note)}”` : ""}</div>`
     : "";
   const contact = c.person.phone
-    ? `<a class="btn primary" href="tel:+91${c.person.phone}">📞 Call</a><a class="btn" href="https://wa.me/91${c.person.phone}" target="_blank" rel="noopener">💬 WhatsApp</a>`
-    : `<span class="badge danger">Phone number nahi hai</span>`;
+    ? `<a class="h-btn primary" href="tel:+91${c.person.phone}">📞 Call</a><a class="h-btn wa" href="https://wa.me/91${c.person.phone}" target="_blank" rel="noopener">WhatsApp</a>`
+    : `<span class="h-pill red">Phone number nahi</span>`;
   const outcomes = CALL_OUTCOMES.map((o) => `<option>${escapeHtml(o)}</option>`).join("");
-  return `<div class="hcall ${c.snoozed ? "" : c.tone}">
-    <div class="hcall-top">${c.snoozed ? `<span class="badge">✅ Call ho chuki</span>` : healthBadge(c.tone)}<strong>${escapeHtml(c.person.name)}</strong><span class="muted small">${who}</span></div>
-    <ul class="hprob">${c.problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>
-    ${c.snoozed ? "" : `<div class="hsay">💬 Bolna: “${escapeHtml(c.say)}”</div>`}
-    ${last}
-    <div class="actions" style="margin-top:10px">${contact}
-      <details class="hdone"><summary class="btn">✅ Call ho gaya</summary>
-        <form method="post" action="${basePath}/health/call">${csrfField(session)}
-          <input type="hidden" name="orgId" value="${escapeHtml(c.orgId)}"><input type="hidden" name="userId" value="${escapeHtml(c.person.userId)}"><input type="hidden" name="name" value="${escapeHtml(c.person.name)}">
-          <select name="outcome" required><option value="">Kya hua?</option>${outcomes}</select>
-          <textarea name="note" rows="2" placeholder="Note (jaise: phone kharab tha, kal training denge)"></textarea>
-          <button class="btn primary">Save</button>
-        </form>
-      </details>
+  return `<div class="h-call ${tone}">
+    <div class="h-av ${tone}">${initials(c.person.name)}</div>
+    <div>
+      <div class="h-who"><strong>${escapeHtml(c.person.name)}</strong>${c.snoozed ? healthPill("gray", "Call ho chuki") : healthPill(c.tone)}</div>
+      <div class="h-meta">${meta}</div>
+      <ul class="h-probs">${c.problems.map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>
+      ${c.snoozed ? "" : `<div class="h-say">💬 ${escapeHtml(c.say)}</div>`}
+      ${last}
     </div>
+    <div class="h-acts">${contact}</div>
+    <details class="h-done"><summary class="h-btn${c.snoozed ? " ghost" : ""}">✓ ${c.snoozed ? "Phir se call note" : "Call ho gaya"}</summary>
+      <form method="post" action="${basePath}/health/call">${csrfField(session)}
+        <input type="hidden" name="orgId" value="${escapeHtml(c.orgId)}"><input type="hidden" name="userId" value="${escapeHtml(c.person.userId)}"><input type="hidden" name="name" value="${escapeHtml(c.person.name)}">
+        <select name="outcome" required><option value="">Kya hua?</option>${outcomes}</select>
+        <textarea name="note" placeholder="Note: jaise phone kharab tha, Monday training"></textarea>
+        <button class="h-btn primary">Save</button>
+      </form>
+    </details>
   </div>`;
 }
 
 function healthCallsPanel(basePath: string, session: SaasAdminSession, title: string, calls: CallItem[], showSchool: boolean, emptyText: string) {
-  return `<section class="panel"><div class="panel-head"><h2>${escapeHtml(title)}</h2><span class="muted small">${calls.length}</span></div>${
-    calls.length ? calls.map((c) => healthCallRow(basePath, session, c, showSchool)).join("") : empty("Sab theek", emptyText)
+  return `<section class="h-panel"><div class="h-panel-head"><h2>${escapeHtml(title)}</h2><span class="h-count">${calls.length}</span></div>${
+    calls.length ? calls.map((c) => healthCallRow(basePath, session, c, showSchool)).join("") : `<div class="h-empty"><b>🎉</b>${escapeHtml(emptyText)}</div>`
   }</section>`;
 }
 
 function healthFixesPanel(fixes: FixItem[], showSchool: boolean) {
   if (!fixes.length) return "";
-  return `<section class="panel"><div class="panel-head"><h2>🛠 Data theek karo</h2><span class="muted small">${fixes.length}</span></div><div class="panel-body"><ul class="activity">${fixes
-    .map((f) => `<li>${showSchool ? `<strong>${escapeHtml(f.school)}</strong> · ` : ""}${escapeHtml(f.problem)}</li>`)
-    .join("")}</ul></div></section>`;
+  return `<section class="h-panel"><div class="h-panel-head"><h2>Data theek karo</h2><span class="h-count">${fixes.length}</span></div>${fixes
+    .map((f) => `<div class="h-fix"><i>🛠</i><div>${showSchool ? `<strong>${escapeHtml(f.school)}</strong> · ` : ""}${escapeHtml(f.problem)}</div></div>`)
+    .join("")}</section>`;
 }
 
 function healthSkipForm(basePath: string, session: SaasAdminSession, orgId: string, kind: string, label: string, primary = false) {
-  return `<form method="post" action="${basePath}/health/skip" style="display:inline">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><input type="hidden" name="kind" value="${escapeHtml(kind)}"><button class="btn${primary ? " primary" : ""}">${escapeHtml(label)}</button></form>`;
+  return `<form method="post" action="${basePath}/health/skip" style="display:inline">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><input type="hidden" name="kind" value="${escapeHtml(kind)}"><button class="h-btn${primary ? " primary" : ""}">${escapeHtml(label)}</button></form>`;
 }
 
-function healthSkipControl(basePath: string, session: SaasAdminSession, orgId: string, skip: HealthSkip | null) {
-  if (skip) {
-    return `<section class="panel"><div class="panel-body actions" style="align-items:center;justify-content:space-between"><div>🧪 <strong>${escapeHtml(skip.label)}</strong> · Health is school ko check nahi karta. <span class="muted small">(${escapeHtml(skip.by)}, ${escapeHtml(dateLabel(skip.at))})</span></div>${healthSkipForm(basePath, session, orgId, "", "Wapas Health me lao", true)}</div></section>`;
-  }
+function healthSkipMenu(basePath: string, session: SaasAdminSession, orgId: string) {
   const options = Object.entries(HEALTH_SKIP_KINDS).map(([k, v]) => `<option value="${escapeHtml(k)}">${escapeHtml(v)}</option>`).join("");
-  return `<details class="hdone" style="margin-bottom:6px"><summary class="btn">🧪 Test / Internal hai? Health se hatao</summary><form method="post" action="${basePath}/health/skip">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><select name="kind" required>${options}</select><button class="btn primary">Health se hatao</button><span class="muted small">Calls aur alerts band ho jaayenge. Kabhi bhi wapas la sakte ho.</span></form></details>`;
+  return `<details class="h-skip"><summary class="h-btn ghost">🧪 Test / Internal?</summary><form method="post" action="${basePath}/health/skip">${csrfField(session)}<input type="hidden" name="orgId" value="${escapeHtml(orgId)}"><select name="kind" required>${options}</select><button class="h-btn primary">Health se hatao</button></form></details>`;
 }
 
 function healthSkippedPanel(basePath: string, session: SaasAdminSession, skipped: HealthSkip[]) {
   if (!skipped.length) return "";
-  return `<section class="panel"><div class="panel-head"><h2>🧪 Test / Internal schools</h2><span class="muted small">Health inhe check nahi karta</span></div><div class="table-wrap"><table><tbody>${skipped
-    .map((k) => `<tr><td><a href="${baseUrl(basePath, { view: "health", id: k.orgId })}"><strong>${escapeHtml(k.name)}</strong></a><div class="muted small">${escapeHtml(k.label)} · ${escapeHtml(k.by)}, ${escapeHtml(dateLabel(k.at))}</div></td><td class="num">${healthSkipForm(basePath, session, k.orgId, "", "Wapas lao")}</td></tr>`)
-    .join("")}</tbody></table></div></section>`;
+  return `<section class="h-panel"><div class="h-panel-head"><h2>🧪 Test / Internal schools</h2><span class="muted small">Health inhe check nahi karta</span></div>${skipped
+    .map(
+      (k) => `<div class="h-row"><a class="h-person" href="${baseUrl(basePath, { view: "health", id: k.orgId })}"><div class="h-av">${initials(k.name)}</div><div><strong>${escapeHtml(k.name)}</strong><span>${escapeHtml(k.label)} · ${escapeHtml(k.by)}, ${escapeHtml(dateLabel(k.at))}</span></div></a>${healthSkipForm(basePath, session, k.orgId, "", "Wapas lao")}</div>`
+    )
+    .join("")}</section>`;
 }
 
 function healthOverviewHtml(basePath: string, session: SaasAdminSession, data: Awaited<ReturnType<typeof healthOverview>>) {
-  const cards = data.schools
-    .map((s) => {
-      const open = s.calls.filter((c) => !c.snoozed).length;
-      return `<a class="hcard ${s.tone}" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">${healthBadge(s.tone)}<h3>${escapeHtml(s.name)}</h3>${
-        s.summary.length ? `<ul>${s.summary.map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>` : `<div class="muted small">Sab theek chal raha hai</div>`
-      }<div class="small" style="margin-top:10px;font-weight:700">${open ? `${open} call baaki` : "Koi call baaki nahi"} →</div></a>`;
-    })
-    .join("");
   const all = data.schools.flatMap((s) => s.calls);
   const open = all.filter((c) => !c.snoozed).sort((a, b) => (a.tone === b.tone ? 0 : a.tone === "red" ? -1 : 1));
   const done = all.filter((c) => c.snoozed);
-  return `${HEALTH_CSS}${pageHead("Health", "Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain (weekly off aur chhuttiyan nahi). Page khulte hi naya hisaab.")}
-    ${data.schools.length ? `<section class="hcards">${cards}</section>` : empty("Koi school nahi", "Jin schools me teachers hain aur pichhle 30 din me use hua, wo yahan dikhenge.")}
-    ${healthCallsPanel(basePath, session, "📞 Aaj call karo", open, true, "Aaj kisi ko call karne ki zaroorat nahi.")}
-    ${done.length ? healthCallsPanel(basePath, session, "✅ Pichhle 7 din me call ho chuki", done, true, "") : ""}
+  const reds = open.filter((c) => c.tone === "red").length;
+  const cards = data.schools
+    .map((s) => {
+      const pending = s.calls.filter((c) => !c.snoozed).length;
+      const y = s.trend[0];
+      const meters = !s.liveFrom
+        ? ""
+        : s.liveFrom === data.today
+          ? meter("Teachers aaj aaye", s.teachersToday, s.teachers.length)
+          : y
+            ? `${meter("Teachers aaye (kal)", y.teachersActive, y.teachersTotal)}${meter("Attendance lagi (kal)", y.classesMarked, y.classesTotal)}`
+            : "";
+      return `<a class="h-card" href="${baseUrl(basePath, { view: "health", id: s.orgId })}">
+        <div class="h-card-head"><strong>${escapeHtml(s.name)}</strong>${healthPill(s.tone)}</div>
+        ${meters}
+        ${s.summary.length ? `<div class="h-notes">${s.summary.map((x) => `<span class="h-note">${escapeHtml(x)}</span>`).join("")}</div>` : ""}
+        <div class="h-card-foot">${pending ? `<span>${pending} call baaki</span>` : `<span>Koi call baaki nahi</span>`}<span style="color:var(--brand);font-weight:800">Dekho →</span></div>
+      </a>`;
+    })
+    .join("");
+  const weekday = new Date(`${data.today}T12:00:00Z`).toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" });
+  return `${HEALTH_CSS}<div class="h-wrap">
+    <div class="h-top"><div><h1>Health</h1><p>Aaj kisko call karna hai, aur kyun. Sirf school-din gine jaate hain.</p></div><span class="h-date">${escapeHtml(weekday)}</span></div>
+    <div class="h-kpis">
+      <div class="h-kpi"><i>🏫</i><div><b>${data.schools.length}</b><span>Schools</span></div></div>
+      <div class="h-kpi red"><i>📞</i><div><b>${reds}</b><span>Zaroori calls</span></div></div>
+      <div class="h-kpi amber"><i>👀</i><div><b>${open.length - reds}</b><span>Dhyan do</span></div></div>
+      <div class="h-kpi green"><i>✓</i><div><b>${done.length}</b><span>Call ho chuki (7 din)</span></div></div>
+    </div>
+    ${data.schools.length ? `<div class="h-cards">${cards}</div>` : `<section class="h-panel"><div class="h-empty"><b>🏫</b>Jin schools me teachers hain aur pichhle 30 din me use hua, wo yahan dikhenge.</div></section>`}
+    ${healthCallsPanel(basePath, session, "Aaj call karo", open, true, "Aaj kisi ko call karne ki zaroorat nahi.")}
+    ${done.length ? healthCallsPanel(basePath, session, "Call ho chuki (7 din)", done, true, "") : ""}
     ${healthFixesPanel(data.schools.flatMap((s) => s.fixes), true)}
-    ${healthSkippedPanel(basePath, session, data.skipped)}`;
+    ${healthSkippedPanel(basePath, session, data.skipped)}
+  </div>`;
 }
 
 function healthDetailHtml(basePath: string, session: SaasAdminSession, s: SchoolHealth, today: string) {
-  const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
-  const bar = (a: number, b: number) => `<div class="actions" style="align-items:center"><div class="hbar"><b style="width:${pct(a, b)}%"></b></div>${a}/${b}</div>`;
-  const trend = s.trend.map((d) => `<tr><td>${escapeHtml(dateLabel(d.day))}</td><td>${bar(d.teachersActive, d.teachersTotal)}</td><td>${bar(d.classesMarked, d.classesTotal)}</td></tr>`).join("");
-  const phoneCell = (phone: string) => (phone ? `<a class="btn" href="tel:+91${phone}">📞</a>` : `<span class="badge danger">No phone</span>`);
+  const y = s.trend[0];
+  const days = [...s.trend].reverse();
+  const chart = days.length
+    ? `<div class="h-chart">${days
+        .map((d) => {
+          const t = d.teachersTotal ? Math.round((d.teachersActive / d.teachersTotal) * 100) : 0;
+          const c = d.classesTotal ? Math.round((d.classesMarked / d.classesTotal) * 100) : 0;
+          return `<div class="h-col" title="${escapeHtml(dateLabel(d.day))}: teachers ${d.teachersActive}/${d.teachersTotal}, classes ${d.classesMarked}/${d.classesTotal}"><div class="h-bars"><b style="height:${t}%"></b><b class="att" style="height:${c}%"></b></div><span>${escapeHtml(d.day.slice(8))}</span></div>`;
+        })
+        .join("")}</div><div class="h-legend"><span><i></i>Teachers aaye</span><span><i class="att"></i>Attendance lagi</span></div>`
+    : `<div class="h-empty">School abhi live nahi hua</div>`;
   const teachers = s.teachers
     .map((t) => {
-      const away = t.awayDays >= 3 ? "due-hot" : t.awayDays >= 2 ? "due-soon" : "";
-      const checkin = t.selfCheckins || t.officeCheckins ? `${t.selfCheckins} khud · ${t.officeCheckins} office` : "—";
-      const unmarked = t.unmarkedLastDay.length ? `<span class="badge warning">${escapeHtml(t.unmarkedLastDay.join(", "))}</span>` : `<span class="muted">—</span>`;
-      return `<tr><td><strong>${escapeHtml(t.name)}</strong><div class="muted small">${escapeHtml(t.classes.join(", ") || "Koi class nahi")}</div></td><td class="${away}">${escapeHtml(daysAgoLabel(t.lastActive, today))}</td><td>${unmarked}</td><td class="small">${checkin}</td><td>${phoneCell(t.phone)}</td></tr>`;
+      const unmarked = t.unmarkedLastDay.length ? `<span class="h-pill amber">${escapeHtml(t.unmarkedLastDay.join(", "))}</span>` : `<span class="muted">—</span>`;
+      const checkin = t.selfCheckins || t.officeCheckins ? `${t.selfCheckins} khud · ${t.officeCheckins} office` : `<span class="muted">—</span>`;
+      const call = t.phone ? `<a class="h-btn" href="tel:+91${t.phone}" aria-label="Call ${escapeHtml(t.name)}">📞</a>` : `<span class="h-pill red">No phone</span>`;
+      return `<tr><td><div class="h-person"><div class="h-av">${initials(t.name)}</div><div><strong>${escapeHtml(t.name)}</strong><span>${escapeHtml(t.classes.join(", ") || "Koi class nahi")}</span></div></div></td><td><span class="h-seen ${seenClass(t.lastActive, today)}">${escapeHtml(daysAgoLabel(t.lastActive, today))}</span></td><td>${unmarked}</td><td class="small">${checkin}</td><td style="text-align:right">${call}</td></tr>`;
     })
     .join("");
   const admins = s.admins
@@ -287,25 +415,43 @@ function healthDetailHtml(basePath: string, session: SaasAdminSession, s: School
       }
       const chips =
         [...work.entries()]
-          .sort((x, y) => y[1] - x[1])
-          .map(([k, n]) => `<span class="badge">${escapeHtml(k)} ${n}</span>`)
-          .join(" ") || `<span class="muted small">Is hafte kuch nahi</span>`;
-      return `<tr><td><strong>${escapeHtml(a.name)}</strong><div class="muted small">${escapeHtml(a.role)}</div></td><td class="${a.awayDays >= 2 ? "due-hot" : ""}">${escapeHtml(daysAgoLabel(a.lastActive, today))}</td><td><div class="hchips">${chips}</div></td><td>${phoneCell(a.phone)}</td></tr>`;
+          .sort((x, z) => z[1] - x[1])
+          .slice(0, 6)
+          .map(([k, n]) => `<span class="h-chip">${escapeHtml(k)} · ${n}</span>`)
+          .join("") || `<span class="muted small">Is hafte kuch nahi kiya</span>`;
+      const call = a.phone ? `<a class="h-btn" href="tel:+91${a.phone}" aria-label="Call ${escapeHtml(a.name)}">📞</a>` : "";
+      return `<div class="h-row"><div class="h-person"><div class="h-av">${initials(a.name)}</div><div><strong>${escapeHtml(a.name)}</strong><span>${escapeHtml(a.role)} · <span class="h-seen ${seenClass(a.lastActive, today)}" style="display:inline">${escapeHtml(daysAgoLabel(a.lastActive, today))}</span></span></div></div><div class="actions" style="align-items:center;justify-content:flex-end"><div class="h-chips">${chips}</div>${call}</div></div>`;
     })
     .join("");
-  const features = s.features.map((f) => `<span class="badge ${f.used ? "positive" : ""}">${f.used ? "✅" : "❌"} ${escapeHtml(f.label)}</span>`).join(" ");
-  const sub = `Aakhri school-din: ${s.lastSchoolDay ? dateLabel(s.lastSchoolDay) : "—"} · Aakhri fees entry: ${s.lastFeeDay ? dateLabel(s.lastFeeDay) : "kabhi nahi"}`;
-  return `${HEALTH_CSS}<div class="small" style="margin-bottom:10px"><a class="muted" href="${baseUrl(basePath, { view: "health" })}">← Saare schools</a></div>
-    ${pageHead(s.name, sub, s.skip ? `<span class="badge">🧪 ${escapeHtml(s.skip.label)}</span>` : healthBadge(s.tone))}
-    ${healthSkipControl(basePath, session, s.orgId, s.skip)}
-    ${healthCallsPanel(basePath, session, "📞 Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
-    <section class="panel"><div class="panel-head"><h2>Features (30 din)</h2></div><div class="panel-body hchips">${features}</div></section>
-    <div class="split">
-      <section class="panel"><div class="panel-head"><h2>Teachers</h2><span class="muted small">Check-in: pichhle 5 school-din</span></div><div class="table-wrap"><table><thead><tr><th>Teacher</th><th>Aakhri baar</th><th>Attendance nahi lagi</th><th>Check-in</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><h2>Pichhle 7 school-din</h2></div><div class="table-wrap"><table><thead><tr><th>Din</th><th>Teachers aaye</th><th>Classes marked</th></tr></thead><tbody>${trend || `<tr><td colspan="3" class="muted">School abhi live nahi hua</td></tr>`}</tbody></table></div></section>
+  const features = s.features.map((f) => `<div class="h-feat ${f.used ? "" : "off"}"><i>${f.used ? "✓" : "–"}</i>${escapeHtml(f.label)}</div>`).join("");
+  const used = s.features.filter((f) => f.used).length;
+  const pill = s.skip ? healthPill("gray", s.skip.label) : healthPill(s.tone);
+  const stats = [
+    s.liveFrom ? (s.liveFrom === today ? ["Live", "Aaj se"] : ["Live since", dateLabel(s.liveFrom)]) : ["Live", "Abhi nahi"],
+    y ? ["Teachers aaye (kal)", `${y.teachersActive}/${y.teachersTotal}`] : ["Teachers aaj", `${s.teachersToday}/${s.teachers.length}`],
+    y ? ["Attendance lagi (kal)", `${y.classesMarked}/${y.classesTotal}`] : ["Classes", "—"],
+    ["Aakhri fees entry", s.lastFeeDay ? daysAgoLabel(s.lastFeeDay, today) : "Kabhi nahi"],
+  ];
+  return `${HEALTH_CSS}<div class="h-wrap">
+    <div class="h-head">
+      <div class="h-head-top">
+        <div><a class="h-back" href="${baseUrl(basePath, { view: "health" })}">← Saare schools</a><h1>${escapeHtml(s.name)}</h1>${pill}</div>
+        ${s.skip ? "" : healthSkipMenu(basePath, session, s.orgId)}
+      </div>
+      ${s.skip ? `<div class="h-banner"><span>🧪 <strong>${escapeHtml(s.skip.label)}</strong>: Health is school ko check nahi karta <span class="muted small">(${escapeHtml(s.skip.by)}, ${escapeHtml(dateLabel(s.skip.at))})</span></span>${healthSkipForm(basePath, session, s.orgId, "", "Wapas Health me lao", true)}</div>` : ""}
+      <div class="detail-stats">${stats.map(([k, v]) => `<div><span>${escapeHtml(k)}</span><strong>${escapeHtml(v)}</strong></div>`).join("")}</div>
     </div>
-    <section class="panel"><div class="panel-head"><h2>Admins</h2><span class="muted small">Is hafte kya kiya</span></div><div class="table-wrap"><table><thead><tr><th>Admin</th><th>Aakhri baar</th><th>Kaam (7 din)</th><th></th></tr></thead><tbody>${admins}</tbody></table></div></section>
-    ${healthFixesPanel(s.fixes, false)}`;
+    ${healthCallsPanel(basePath, session, "Call list", s.calls, false, "Is school me kisi ko call karne ki zaroorat nahi.")}
+    <div class="h-grid2">
+      <section class="h-panel"><div class="h-panel-head"><h2>Teachers</h2><span class="h-count">${s.teachers.length}</span></div><div class="table-wrap"><table class="h-table"><thead><tr><th>Teacher</th><th>Aakhri baar</th><th>Attendance nahi lagi</th><th>Check-in (5 din)</th><th></th></tr></thead><tbody>${teachers}</tbody></table></div></section>
+      <div class="h-wrap">
+        <section class="h-panel"><div class="h-panel-head"><h2>Pichhle 7 school-din</h2></div>${chart}</section>
+        <section class="h-panel"><div class="h-panel-head"><h2>Features</h2><span class="h-count">${used}/${s.features.length}</span></div><div class="h-feats">${features}</div></section>
+      </div>
+    </div>
+    <section class="h-panel"><div class="h-panel-head"><h2>Admins</h2><span class="muted small">Is hafte kya kiya</span></div>${admins || `<div class="h-empty">Koi admin nahi</div>`}</section>
+    ${healthFixesPanel(s.fixes, false)}
+  </div>`;
 }
 
 type FormPricing = { perStudentMonthly: number; minimumYearly: number };
