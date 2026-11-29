@@ -1,0 +1,230 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { prisma } from "./prisma";
+import { indiaWhatsAppNumber } from "./aisensy";
+
+/**
+ * WhatsApp through Meta's Cloud API directly (no AiSensy in between).
+ * A number is connected once with Embedded Signup; Meta returns a business token that is kept encrypted.
+ * Connections with no orgId belong to Anekio and send for every school that has not connected its own number.
+ */
+
+const GRAPH = "https://graph.facebook.com";
+
+export function whatsappCloudConfig() {
+  const appId = process.env.META_APP_ID?.trim() || "";
+  const configId = process.env.META_WA_CONFIG_ID?.trim() || "";
+  const appSecret = process.env.META_APP_SECRET?.trim() || "";
+  const verifyToken = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN?.trim() || "";
+  const graphVersion = process.env.META_GRAPH_VERSION?.trim() || "v23.0";
+  return { appId, configId, appSecret, verifyToken, graphVersion, signupReady: Boolean(appId && configId && appSecret) };
+}
+
+function tokenKey() {
+  const value = process.env.WHATSAPP_TOKEN_SECRET || process.env.APP_JWT_SECRET || process.env.JWT_SECRET;
+  if (!value) throw new Error("JWT_SECRET is missing.");
+  return createHash("sha256").update(`whatsapp:${value}`).digest();
+}
+
+function encrypt(value: string) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", tokenKey(), iv);
+  const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
+  return `${iv.toString("base64url")}.${cipher.getAuthTag().toString("base64url")}.${encrypted.toString("base64url")}`;
+}
+
+function decrypt(value: string) {
+  const [iv, tag, encrypted] = String(value || "").split(".");
+  if (!iv || !tag || !encrypted) return "";
+  const decipher = createDecipheriv("aes-256-gcm", tokenKey(), Buffer.from(iv, "base64url"));
+  decipher.setAuthTag(Buffer.from(tag, "base64url"));
+  return Buffer.concat([decipher.update(Buffer.from(encrypted, "base64url")), decipher.final()]).toString("utf8");
+}
+
+async function graph<T = Record<string, unknown>>(path: string, token: string, init: { method?: string; body?: unknown; query?: Record<string, string> } = {}) {
+  const { graphVersion } = whatsappCloudConfig();
+  const url = new URL(`${GRAPH}/${graphVersion}/${path.replace(/^\//, "")}`);
+  for (const [key, value] of Object.entries(init.query || {})) url.searchParams.set(key, value);
+  const res = await fetch(url, {
+    method: init.method || "GET",
+    headers: { Authorization: `Bearer ${token}`, ...(init.body ? { "Content-Type": "application/json" } : {}) },
+    body: init.body ? JSON.stringify(init.body) : undefined,
+  });
+  const raw = await res.text();
+  let body: Record<string, unknown> = {};
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    /* non-JSON error page */
+  }
+  if (!res.ok || body.error) {
+    const err = (body.error || {}) as { message?: string; error_user_msg?: string; code?: number };
+    throw new Error(err.error_user_msg || err.message || `Meta returned ${res.status}`);
+  }
+  return body as T;
+}
+
+/** Embedded Signup gives a short-lived code; trade it for the business token. */
+async function exchangeCode(code: string) {
+  const { appId, appSecret, graphVersion } = whatsappCloudConfig();
+  const url = new URL(`${GRAPH}/${graphVersion}/oauth/access_token`);
+  url.searchParams.set("client_id", appId);
+  url.searchParams.set("client_secret", appSecret);
+  url.searchParams.set("code", code);
+  const res = await fetch(url);
+  const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message?: string } };
+  if (!res.ok || !body.access_token) throw new Error(body.error?.message || "Meta did not return a token. Please connect again.");
+  return body.access_token;
+}
+
+export async function connectWhatsApp(
+  input: { code?: unknown; wabaId?: unknown; phoneNumberId?: unknown; businessId?: unknown; mode?: unknown; orgId?: string | null },
+  actorEmail: string
+) {
+  if (!whatsappCloudConfig().signupReady) throw new Error("Set META_APP_ID, META_WA_CONFIG_ID and META_APP_SECRET on the server first.");
+  const code = String(input.code || "").trim();
+  let wabaId = String(input.wabaId || "").trim();
+  let phoneNumberId = String(input.phoneNumberId || "").trim();
+  const coexistence = input.mode === "coexistence";
+  if (!code) throw new Error("Meta did not finish the signup. Please try again.");
+  if (!wabaId) throw new Error("Meta did not share the WhatsApp account. Please try again and allow access to it.");
+
+  const token = await exchangeCode(code);
+  if (!phoneNumberId) {
+    const numbers = await graph<{ data?: { id: string }[] }>(`${wabaId}/phone_numbers`, token);
+    phoneNumberId = numbers.data?.[0]?.id || "";
+    if (!phoneNumberId) throw new Error("No phone number was found in the connected WhatsApp account.");
+  }
+
+  // Webhooks (delivery status, replies) only arrive once our app is subscribed to the account.
+  await graph(`${wabaId}/subscribed_apps`, token, { method: "POST" });
+
+  // A new number must be registered with a two-step PIN before it can send. Coexistence numbers stay on the app.
+  let pin = "";
+  if (!coexistence) {
+    pin = String(randomInt(100000, 1000000));
+    await graph(`${phoneNumberId}/register`, token, { method: "POST", body: { messaging_product: "whatsapp", pin } });
+  }
+
+  const info = await graph<{ display_phone_number?: string; verified_name?: string }>(phoneNumberId, token, {
+    query: { fields: "display_phone_number,verified_name" },
+  }).catch(() => ({} as { display_phone_number?: string; verified_name?: string }));
+
+  const data = {
+    orgId: input.orgId ?? null,
+    wabaId,
+    businessId: String(input.businessId || "").trim(),
+    displayPhone: info.display_phone_number || "",
+    verifiedName: info.verified_name || "",
+    coexistence,
+    encryptedToken: encrypt(token),
+    encryptedPin: pin ? encrypt(pin) : "",
+    status: "CONNECTED",
+    lastError: "",
+    connectedBy: actorEmail,
+  };
+  const row = await prisma.whatsAppConnection.upsert({ where: { phoneNumberId }, create: { ...data, phoneNumberId }, update: data });
+  await prisma.saasAuditEvent.create({
+    data: { actorEmail, action: "WHATSAPP_CONNECTED", entityType: "WHATSAPP", entityId: row.id, detail: `${row.displayPhone || phoneNumberId}${coexistence ? " · with WhatsApp Business app" : ""}` },
+  });
+  return row;
+}
+
+export async function disconnectWhatsApp(id: string, actorEmail: string) {
+  const row = await prisma.whatsAppConnection.update({ where: { id }, data: { status: "DISCONNECTED" } });
+  await prisma.saasAuditEvent.create({ data: { actorEmail, action: "WHATSAPP_DISCONNECTED", entityType: "WHATSAPP", entityId: id, detail: row.displayPhone || row.phoneNumberId } });
+  return row;
+}
+
+export async function listWhatsAppConnections() {
+  return prisma.whatsAppConnection.findMany({ orderBy: [{ status: "asc" }, { createdAt: "desc" }] });
+}
+
+/** The school's own connected number, else Anekio's number. */
+async function senderFor(orgId?: string | null) {
+  if (orgId) {
+    const own = await prisma.whatsAppConnection.findFirst({ where: { orgId, status: "CONNECTED" }, orderBy: { updatedAt: "desc" } });
+    if (own) return own;
+  }
+  return prisma.whatsAppConnection.findFirst({ where: { orgId: null, status: "CONNECTED" }, orderBy: { updatedAt: "desc" } });
+}
+
+export async function whatsappCloudReady(orgId?: string | null) {
+  return Boolean(await senderFor(orgId));
+}
+
+export async function listWhatsAppTemplates(connectionId: string) {
+  const row = await prisma.whatsAppConnection.findUnique({ where: { id: connectionId } });
+  if (!row) return [];
+  const body = await graph<{ data?: { name: string; status: string; language: string; category: string }[] }>(`${row.wabaId}/message_templates`, decrypt(row.encryptedToken), {
+    query: { fields: "name,status,language,category", limit: "100" },
+  });
+  return body.data || [];
+}
+
+export async function sendWhatsAppTemplate(opts: { phone?: string | null; template: string; language: string; params?: string[]; orgId?: string | null }) {
+  const sender = await senderFor(opts.orgId);
+  if (!sender) throw new Error("No WhatsApp number is connected. Connect one in Anekio Admin → WhatsApp.");
+  const to = indiaWhatsAppNumber(opts.phone);
+  if (!to) throw new Error("Phone is missing or not a valid Indian number");
+  const template = opts.template.trim();
+  if (!template) throw new Error("Choose a template.");
+  const params = (opts.params || []).map((text) => ({ type: "text", text: String(text) }));
+  try {
+    const body = await graph<{ messages?: { id: string }[] }>(`${sender.phoneNumberId}/messages`, decrypt(sender.encryptedToken), {
+      method: "POST",
+      body: {
+        messaging_product: "whatsapp",
+        to,
+        type: "template",
+        template: { name: template, language: { code: opts.language || "en" }, ...(params.length ? { components: [{ type: "body", parameters: params }] } : {}) },
+      },
+    });
+    const waMessageId = body.messages?.[0]?.id || "";
+    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", waMessageId, status: "sent", peerPhone: to, template } });
+    return { waMessageId, from: sender.displayPhone };
+  } catch (e) {
+    const error = e instanceof Error ? e.message : "WhatsApp send failed";
+    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", status: "failed", peerPhone: to, template, error: error.slice(0, 500) } });
+    throw e;
+  }
+}
+
+export async function recentWhatsAppEvents(limit = 25) {
+  return prisma.whatsAppEvent.findMany({ orderBy: { createdAt: "desc" }, take: limit });
+}
+
+export function verifyWhatsAppSignature(rawBody: Buffer, header: string | undefined) {
+  const { appSecret } = whatsappCloudConfig();
+  if (!appSecret || !header?.startsWith("sha256=")) return false;
+  const expected = Buffer.from(`sha256=${createHmac("sha256", appSecret).update(rawBody).digest("hex")}`);
+  const got = Buffer.from(header);
+  return expected.length === got.length && timingSafeEqual(expected, got);
+}
+
+type WebhookValue = {
+  metadata?: { phone_number_id?: string };
+  statuses?: { id?: string; status?: string; recipient_id?: string; errors?: { title?: string; message?: string }[] }[];
+  messages?: { id?: string; from?: string; type?: string; text?: { body?: string }; button?: { text?: string } }[];
+};
+
+/** Store what Meta reports; never throw, Meta retries on errors. */
+export async function recordWhatsAppWebhook(payload: unknown) {
+  const entries = ((payload as { entry?: { changes?: { field?: string; value?: WebhookValue }[] }[] })?.entry || []).flatMap((e) => e.changes || []);
+  const rows: { phoneNumberId: string; kind: string; waMessageId: string; status: string; peerPhone: string; body: string; error: string }[] = [];
+  for (const change of entries) {
+    const value = change.value || {};
+    const phoneNumberId = value.metadata?.phone_number_id || "";
+    for (const s of value.statuses || []) {
+      const err = s.errors?.[0];
+      rows.push({ phoneNumberId, kind: "STATUS", waMessageId: s.id || "", status: s.status || "", peerPhone: s.recipient_id || "", body: "", error: (err?.message || err?.title || "").slice(0, 500) });
+    }
+    for (const m of value.messages || []) {
+      rows.push({ phoneNumberId, kind: "MESSAGE", waMessageId: m.id || "", status: m.type || "", peerPhone: m.from || "", body: (m.text?.body || m.button?.text || "").slice(0, 2000), error: "" });
+    }
+    if (!value.statuses?.length && !value.messages?.length) {
+      rows.push({ phoneNumberId, kind: String(change.field || "OTHER").toUpperCase().slice(0, 40), waMessageId: "", status: "", peerPhone: "", body: "", error: "" });
+    }
+  }
+  if (rows.length) await prisma.whatsAppEvent.createMany({ data: rows });
+  return rows.length;
+}

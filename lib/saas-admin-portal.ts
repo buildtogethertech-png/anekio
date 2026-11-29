@@ -12,6 +12,7 @@ import { istDay, usageSummary } from "./usage";
 import { CALL_OUTCOMES, HEALTH_SKIP_KINDS, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type HealthScore, type HealthSkip, type SchoolHealth } from "./saas-health";
 import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
+import { listWhatsAppConnections, listWhatsAppTemplates, recentWhatsAppEvents, whatsappCloudConfig } from "./whatsapp-cloud";
 function escapeHtml(value: unknown) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -104,6 +105,7 @@ function icon(name: string) {
     support: "🎫",
     "app-version": "📱",
     usage: "📈",
+    whatsapp: "💬",
     settings: "⚙",
   };
   return icons[name] || "•";
@@ -116,7 +118,7 @@ function adminDocument(input: { title: string; basePath: string; session: SaasAd
     { label: "Customers", items: [["organisations", "Organisations"], ["subscriptions", "Subscriptions"]] },
     { label: "Billing", items: [["invoices", "Invoices"], ["payments", "Payments"], ["pricing", "Pricing"], ["payment-links", "Payment links"]] },
     { label: "Operations", items: [["health", "Health"], ["onboarding", "Onboarding"], ["followups", "Follow-ups"], ["usage", "Usage"], ["support", "Support"], ["app-version", "App version"]] },
-    { label: "", items: [["settings", "Settings"]] },
+    { label: "", items: [["whatsapp", "WhatsApp"], ["settings", "Settings"]] },
   ];
   const mobile: [string, string][] = [
     ["dashboard", "Home"],
@@ -1274,6 +1276,8 @@ export async function adminPortalHtml(input: {
             : `<p class="muted">No payment links yet.</p>`
         }
       </div></section>`;
+  } else if (view === "whatsapp") {
+    body = await whatsappPageHtml(input.basePath, input.session);
   } else if (view === "email") {
     const [settings, deliveries] = await Promise.all([getSaasEmailSettings(), listSaasEmailDeliveryLogs(25)]);
     const deliveryStatus = settings.enabled && settings.resendApiKeySet ? "ACTIVE" : settings.enabled ? "KEY REQUIRED" : "DISABLED";
@@ -1321,4 +1325,90 @@ export async function adminInvoicePrintHtml(id: string) {
   const invoice = await prisma.saasInvoice.findUnique({ where: { id }, include: { org: true } });
   if (!invoice) return null;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(invoice.number)}</title><style>body{font-family:Arial,sans-serif;color:#172033;margin:0}.invoice{max-width:820px;margin:30px auto;padding:40px;border:1px solid #ddd}.head,.row{display:flex;justify-content:space-between;gap:30px}.brand{font-size:26px;font-weight:800}.muted{color:#667085}.box{margin:30px 0;padding:20px;background:#f8fafc}.line{width:100%;border-collapse:collapse;margin-top:30px}.line th,.line td{padding:12px;border-bottom:1px solid #ddd;text-align:left}.line th:last-child,.line td:last-child{text-align:right}.totals{width:320px;margin:30px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:7px}.total{font-size:20px;font-weight:800;border-top:2px solid #172033}@media print{.invoice{border:0;margin:0;max-width:none}.no-print{display:none}}</style></head><body><main class="invoice"><button class="no-print" onclick="print()">Print / Save PDF</button><div class="head"><div><div class="brand">Anekio</div><div class="muted">Anekio SaaS</div></div><div><h1>INVOICE</h1><strong>${escapeHtml(invoice.number)}</strong></div></div><div class="box row"><div><span class="muted">BILL TO</span><h3>${escapeHtml(invoice.org.schoolName)}</h3><div>${escapeHtml(invoice.org.billingAddress || invoice.org.city)}<br>${escapeHtml(invoice.org.ownerEmail)}</div></div><div><span class="muted">INVOICE DATE</span><p>${dateLabel(invoice.issueDate)}</p><span class="muted">DUE DATE</span><p>${dateLabel(invoice.dueDate)}</p></div></div><table class="line"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Tax</th><th>Amount</th></tr></thead><tbody><tr><td>${escapeHtml(invoice.description)}</td><td>${invoice.quantity}</td><td>${money(invoice.unitPrice)}</td><td>${invoice.taxPercent}%</td><td>${money(invoice.total)}</td></tr></tbody></table><div class="totals"><div><span>Subtotal</span><span>${money(invoice.subtotal)}</span></div><div><span>GST</span><span>${money(invoice.taxAmount)}</span></div><div class="total"><span>Total</span><span>${money(invoice.total)}</span></div></div></main></body></html>`;
+}
+
+async function whatsappPageHtml(basePath: string, session: SaasAdminSession) {
+  const cfg = whatsappCloudConfig();
+  const [connections, events] = await Promise.all([listWhatsAppConnections(), recentWhatsAppEvents(30)]);
+  const live = connections.filter((c) => c.status === "CONNECTED");
+  const platform = live.find((c) => !c.orgId);
+  const templates = platform ? await listWhatsAppTemplates(platform.id).catch((e) => (e instanceof Error ? e.message : "Could not load templates")) : [];
+  const missing = [!cfg.appId && "META_APP_ID", !cfg.configId && "META_WA_CONFIG_ID", !cfg.appSecret && "META_APP_SECRET", !cfg.verifyToken && "WHATSAPP_WEBHOOK_VERIFY_TOKEN"].filter(Boolean);
+  const action = (path: string) => `${basePath}/settings/whatsapp/${path}`;
+
+  const setup = missing.length
+    ? `<div class="flash error">Server setup needed: ${missing.map((m) => `<code>${m}</code>`).join(", ")}. Add them to the server .env and restart.</div>`
+    : "";
+
+  const connectPanel = `<section class="panel"><div class="panel-head"><h2>Connect a number</h2>${platform ? badge("ACTIVE") : badge("NOT CONNECTED")}</div><div class="panel-body">
+    <p class="muted">Meta opens a window. Log in with Facebook, choose the <strong>Anekio</strong> business, then pick how the number joins.</p>
+    <div class="actions">
+      <button class="btn primary" type="button" onclick="waConnect('coexistence')"${cfg.signupReady ? "" : " disabled"}>Connect my WhatsApp Business app number</button>
+      <button class="btn" type="button" onclick="waConnect('new')"${cfg.signupReady ? "" : " disabled"}>Connect a new number (not on any WhatsApp app)</button>
+    </div>
+    <p class="muted small">First button: the number keeps working in the WhatsApp Business app on your phone, and you scan a QR in the app. Second button: the number moves fully to Anekio and stops working in WhatsApp apps.</p>
+    <p class="muted small" id="wa-status"></p>
+    <form id="wa-connect-form" method="post" action="${action("connect")}" style="display:none">${csrfField(session)}
+      <input name="code"><input name="wabaId"><input name="phoneNumberId"><input name="businessId"><input name="mode">
+    </form>
+  </div></section>`;
+
+  const connectionRows = connections.length
+    ? connections
+        .map(
+          (c) => `<tr><td><strong>${escapeHtml(c.displayPhone || c.phoneNumberId)}</strong><div class="muted small">${escapeHtml(c.verifiedName || "")}</div></td><td>${c.orgId ? "School" : "Anekio (all schools)"}</td><td>${c.coexistence ? "Phone app + Anekio" : "Anekio only"}</td><td>${badge(c.status === "CONNECTED" ? "ACTIVE" : "DISABLED")}</td><td class="small muted">${dateTimeLabel(c.updatedAt)}<br>${escapeHtml(c.connectedBy)}</td><td>${
+            c.status === "CONNECTED"
+              ? `<form method="post" action="${action("disconnect")}" onsubmit="return confirm('Stop sending from this number? It stays in Meta; you can connect it again.')">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(c.id)}"><button class="btn danger" type="submit">Stop using</button></form>`
+              : ""
+          }</td></tr>`
+        )
+        .join("")
+    : `<tr><td colspan="6"><div class="empty"><strong>No number connected yet</strong>Use the button above.</div></td></tr>`;
+
+  const templateList = typeof templates === "string"
+    ? `<p class="flash error">${escapeHtml(templates)}</p>`
+    : templates.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Template</th><th>Language</th><th>Category</th><th>Status</th></tr></thead><tbody>${templates
+          .map((t) => `<tr><td>${escapeHtml(t.name)}</td><td>${escapeHtml(t.language)}</td><td>${escapeHtml(t.category)}</td><td>${badge(t.status === "APPROVED" ? "ACTIVE" : t.status)}</td></tr>`)
+          .join("")}</tbody></table></div>`
+      : `<p class="muted">${platform ? "No templates in this WhatsApp account yet. Create them in WhatsApp Manager → Message templates." : "Connect a number to see its templates."}</p>`;
+
+  const testPanel = platform
+    ? `<section class="panel"><div class="panel-head"><h2>Send a test message</h2><span class="muted small">From ${escapeHtml(platform.displayPhone)}</span></div><div class="panel-body">
+      <form method="post" action="${action("test")}">${csrfField(session)}<div class="form-grid">
+        <div class="field"><label>To (Indian mobile)</label><input name="phone" required inputmode="tel" placeholder="98765 43210"></div>
+        <div class="field"><label>Template name</label><input name="template" required value="hello_world"></div>
+        <div class="field"><label>Language code</label><input name="language" required value="en_US"><span class="muted small">hello_world uses en_US. Your Hindi templates use hi, English ones en.</span></div>
+        <div class="field"><label>Values, in order</label><input name="params" placeholder="Ramesh Kumar | Sri Ramakrishna School | Aarav Kumar"><span class="muted small">Separate {{1}}, {{2}}… with a | sign. Leave blank for hello_world.</span></div>
+      </div><div class="form-actions"><button class="btn primary" type="submit">Send test</button></div></form>
+    </div></section>`
+    : "";
+
+  const eventRows = events.length
+    ? events
+        .map(
+          (e) => `<tr><td class="small muted">${dateTimeLabel(e.createdAt)}</td><td>${escapeHtml(e.kind)}</td><td>${escapeHtml(e.status)}</td><td>${escapeHtml(e.peerPhone)}</td><td>${escapeHtml(e.template || e.body)}${e.error ? `<div class="small" style="color:var(--red)">${escapeHtml(e.error)}</div>` : ""}</td></tr>`
+        )
+        .join("")
+    : `<tr><td colspan="5"><div class="empty"><strong>Nothing yet</strong>Sends, delivery ticks and replies show here.</div></td></tr>`;
+
+  const script = cfg.signupReady
+    ? `<script>
+window.fbAsyncInit=function(){FB.init({appId:${JSON.stringify(cfg.appId)},autoLogAppEvents:true,xfbml:false,version:${JSON.stringify(cfg.graphVersion)}});};
+var waSession={};
+window.addEventListener('message',function(e){var host='';try{host=new URL(e.origin).hostname}catch(_){return}if(!/(^|\\.)facebook\\.com$/.test(host))return;try{var d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(d&&d.type==='WA_EMBEDDED_SIGNUP'){if(d.data)waSession=d.data;if(d.event==='CANCEL')document.getElementById('wa-status').textContent='Signup was closed before it finished.';}}catch(_){}});
+function waConnect(mode){if(!window.FB){document.getElementById('wa-status').textContent='Meta is still loading. Try again in a few seconds.';return}waSession={};var extras={setup:{},sessionInfoVersion:'3'};if(mode==='coexistence')extras.featureType='whatsapp_business_app_onboarding';
+FB.login(function(r){var code=r&&r.authResponse&&r.authResponse.code;if(!code){document.getElementById('wa-status').textContent='Meta did not finish. Nothing was connected.';return}document.getElementById('wa-status').textContent='Saving the connection…';
+setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=function(n,v){f.elements.namedItem(n).value=v||''};set('code',code);set('wabaId',waSession.waba_id);set('phoneNumberId',waSession.phone_number_id);set('businessId',waSession.business_id);set('mode',mode);f.submit()},800)},
+{config_id:${JSON.stringify(cfg.configId)},response_type:'code',override_default_response_type:true,extras:extras});}
+</script><script async defer crossorigin="anonymous" src="https://connect.facebook.net/en_US/sdk.js"></script>`
+    : "";
+
+  return `${pageHead("WhatsApp", "Meta Cloud API, without AiSensy. Anekio's number sends for every school that has not connected its own.")}
+    ${setup}${connectPanel}
+    <section class="panel"><div class="panel-head"><h2>Connected numbers</h2><span class="muted small">${live.length} active</span></div><div class="table-wrap"><table><thead><tr><th>Number</th><th>Used for</th><th>Where it works</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${connectionRows}</tbody></table></div></section>
+    <section class="panel"><div class="panel-head"><h2>Templates</h2><span class="muted small">From Meta, live</span></div><div class="panel-body">${templateList}</div></section>
+    ${testPanel}
+    <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="muted small">Last 30</span></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Kind</th><th>Status</th><th>Phone</th><th>Template / text</th></tr></thead><tbody>${eventRows}</tbody></table></div></section>
+    ${script}`;
 }

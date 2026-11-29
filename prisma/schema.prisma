@@ -856,6 +856,48 @@ model GoogleDriveConnection {
   @@index([googleEmail])
 }
 
+/// A WhatsApp number connected through Meta's Cloud API (Embedded Signup). Empty orgId = Anekio's own number,
+/// used for every school that has not connected its own.
+model WhatsAppConnection {
+  id             String   @id @default(cuid())
+  orgId          String?
+  wabaId         String
+  phoneNumberId  String   @unique
+  businessId     String   @default("")
+  displayPhone   String   @default("")
+  verifiedName   String   @default("")
+  /// True when the number also stays on the WhatsApp Business app (coexistence).
+  coexistence    Boolean  @default(false)
+  encryptedToken String   @default("")
+  encryptedPin   String   @default("")
+  /// CONNECTED or DISCONNECTED.
+  status         String   @default("CONNECTED")
+  lastError      String   @default("")
+  connectedBy    String   @default("")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([orgId])
+}
+
+/// What Meta told us about WhatsApp messages: sends, delivery/read/failed statuses, and incoming replies.
+model WhatsAppEvent {
+  id            String   @id @default(cuid())
+  phoneNumberId String   @default("")
+  /// SENT, STATUS, MESSAGE or another webhook field name.
+  kind          String
+  waMessageId   String   @default("")
+  status        String   @default("")
+  peerPhone     String   @default("")
+  template      String   @default("")
+  body          String   @default("")
+  error         String   @default("")
+  createdAt     DateTime @default(now())
+
+  @@index([waMessageId])
+  @@index([createdAt])
+}
+
 model OnboardingGoogleSheet {
   id          String                @id @default(cuid())
   orgId       String?

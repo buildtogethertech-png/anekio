@@ -112,6 +112,7 @@ import { adminInvoicePdf } from "../lib/saas-invoice-pdf";
 import { sendSaasEmailEvent } from "../lib/saas-email";
 import { createPaymentLink, createPlan, getPaymentLink, markCouponUsed, quoteForSchool, setCouponActive, setPlanActive, updateSitePricing } from "../lib/saas-pricing";
 import { createAddon, setAddonActive } from "../lib/saas-addons";
+import { connectWhatsApp, disconnectWhatsApp, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
 import { privacyPolicyHtml } from "../lib/privacy-policy";
@@ -177,6 +178,7 @@ app.use(
 );
 app.use("/api/pay/webhook", express.raw({ type: "*/*" }));
 app.use("/api/razorpay/webhook", express.raw({ type: "*/*" }));
+app.use("/api/whatsapp/webhook", express.raw({ type: "*/*" }));
 app.use(express.json({ limit: "4mb" }));
 app.use(express.urlencoded({ extended: true }));
 app.use((_req, _res, next) => runWithoutTenant(() => next()));
@@ -1341,6 +1343,51 @@ app.post(["/settings/app-version", "/anekio-admin/settings/app-version"], async 
     res.redirect(303, `${basePath || "/"}?view=app-version&saved=${encodeURIComponent("App update rules saved. Apps pick them up within a minute.")}`);
   } catch (e) {
     res.redirect(303, `${basePath || "/"}?view=app-version&error=${encodeURIComponent(e instanceof Error ? e.message : "Could not save app update rules.")}`);
+  }
+});
+
+app.post(["/settings/whatsapp/:act", "/anekio-admin/settings/whatsapp/:act"], async (req, res, next) => {
+  if (!adminRouteRequest(req)) return next();
+  const session = requireAdminAction(req, res);
+  if (!session) return;
+  const back = (key: "saved" | "error", text: string) => res.redirect(303, `${adminBase(req) || "/"}?view=whatsapp&${key}=${encodeURIComponent(text)}`);
+  try {
+    const body = req.body || {};
+    if (req.params.act === "connect") {
+      const row = await connectWhatsApp(body, session.email);
+      return back("saved", `WhatsApp ${row.displayPhone || "number"} connected.`);
+    }
+    if (req.params.act === "disconnect") {
+      const row = await disconnectWhatsApp(String(body.id || ""), session.email);
+      return back("saved", `Stopped sending from ${row.displayPhone || "that number"}.`);
+    }
+    if (req.params.act === "test") {
+      const params = String(body.params || "").split("|").map((v) => v.trim()).filter(Boolean);
+      const sent = await sendWhatsAppTemplate({ phone: String(body.phone || ""), template: String(body.template || ""), language: String(body.language || ""), params });
+      return back("saved", `Test sent from ${sent.from || "Anekio"}. Check the phone, and Recent activity for the delivery tick.`);
+    }
+    return next();
+  } catch (e) {
+    return back("error", e instanceof Error ? e.message : "WhatsApp action failed.");
+  }
+});
+
+app.get("/api/whatsapp/webhook", (req, res) => {
+  const { verifyToken } = whatsappCloudConfig();
+  if (verifyToken && req.query["hub.mode"] === "subscribe" && req.query["hub.verify_token"] === verifyToken) {
+    return res.status(200).send(String(req.query["hub.challenge"] || ""));
+  }
+  return res.sendStatus(403);
+});
+
+app.post("/api/whatsapp/webhook", async (req, res) => {
+  const raw = Buffer.isBuffer(req.body) ? req.body : Buffer.from("");
+  if (!verifyWhatsAppSignature(raw, req.get("x-hub-signature-256") || undefined)) return res.sendStatus(401);
+  res.sendStatus(200);
+  try {
+    await recordWhatsAppWebhook(JSON.parse(raw.toString("utf8") || "{}"));
+  } catch (e) {
+    console.error("[whatsapp] webhook record failed", e instanceof Error ? e.message : e);
   }
 });
 
