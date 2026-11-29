@@ -632,10 +632,10 @@ export function marketingFooter(base = "") {
   ${col("Product", [[`${base}#product`, "Overview"], [`${base}#roles`, "For every role"], [`${base}#solutions`, "Workflows"], [`${base}#pricing`, "Pricing", ' data-intent="pay"']])}
   ${col("Modules", [[`${base}#solutions`, "Fees & receipts"], [`${base}#roles`, "Attendance"], [`${base}#roles`, "Exams & report cards"], [`${base}#roles`, "Parent app"]])}
   ${col("Resources", [["/blog", "Blog"], [`${base}#support`, "Support"], [`${base}#faq`, "FAQ"], [`${base}#start`, "Book a demo", ' data-intent="demo"'], ["/login", "Log in", " data-app-login"]])}
-  ${col("Company", [["mailto:support@anekio.com", "Contact"], ["/privacy", "Privacy"]])}
+  ${col("Company", [["mailto:support@anekio.com", "Contact"], ["/privacy", "Privacy"], ["/terms", "Terms"], ["/data-deletion", "Data deletion"]])}
 </div>
 <div class="footer-word" aria-hidden="true">anekio</div>
-<div class="footer-base"><span>© ${new Date().getFullYear()} Anekio. Made in India.</span><nav><a href="/privacy">Privacy</a><a href="mailto:support@anekio.com">Contact</a></nav></div></div></footer>`;
+<div class="footer-base"><span>© ${new Date().getFullYear()} Anekio. Made in India.</span><nav><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:support@anekio.com">Contact</a></nav></div></div></footer>`;
 }
 
 export function marketingTop(ctx: MarketingContext) {

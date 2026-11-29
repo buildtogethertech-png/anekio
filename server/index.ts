@@ -115,7 +115,7 @@ import { createAddon, setAddonActive } from "../lib/saas-addons";
 import { connectWhatsApp, connectWhatsAppManual, disconnectWhatsApp, submitAnekioTemplates, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
-import { privacyPolicyHtml } from "../lib/privacy-policy";
+import { dataDeletionHtml, privacyPolicyHtml, termsHtml } from "../lib/privacy-policy";
 import {
   ADMIN_OAUTH_COOKIE,
   ADMIN_SESSION_COOKIE,
@@ -1101,6 +1101,16 @@ app.get("/blog/:slug", (req, res, next) => {
 app.get("/privacy", (_req, res) => {
   res.setHeader("Cache-Control", "public, max-age=3600");
   res.type("html").send(privacyPolicyHtml());
+});
+
+app.get(["/terms", "/terms-of-service"], (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("html").send(termsHtml());
+});
+
+app.get(["/data-deletion", "/delete-data"], (_req, res) => {
+  res.setHeader("Cache-Control", "public, max-age=3600");
+  res.type("html").send(dataDeletionHtml());
 });
 
 app.get("/reset-password", (req, res) => {
