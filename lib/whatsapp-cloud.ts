@@ -167,10 +167,19 @@ export async function whatsappCloudReady(orgId?: string | null) {
 export async function listWhatsAppTemplates(connectionId: string) {
   const row = await prisma.whatsAppConnection.findUnique({ where: { id: connectionId } });
   if (!row) return [];
-  const body = await graph<{ data?: { name: string; status: string; language: string; category: string }[] }>(`${row.wabaId}/message_templates`, decrypt(row.encryptedToken), {
-    query: { fields: "name,status,language,category", limit: "100" },
-  });
-  return body.data || [];
+  const body = await graph<{ data?: { name: string; status: string; language: string; category: string; rejected_reason?: string; components?: { type: string; text?: string }[] }[] }>(
+    `${row.wabaId}/message_templates`,
+    decrypt(row.encryptedToken),
+    { query: { fields: "name,status,language,category,rejected_reason,components", limit: "200" } }
+  );
+  return (body.data || []).map((t) => ({
+    name: t.name,
+    status: t.status,
+    language: t.language,
+    category: t.category,
+    rejectedReason: t.rejected_reason && t.rejected_reason !== "NONE" ? t.rejected_reason : "",
+    text: t.components?.find((c) => c.type === "BODY")?.text || "",
+  }));
 }
 
 export async function sendWhatsAppTemplate(opts: { phone?: string | null; template: string; language: string; params?: string[]; orgId?: string | null }) {
@@ -361,4 +370,17 @@ export async function createWhatsAppTemplate(input: { id?: unknown; name?: unkno
     body: { name, language, category, components: [{ type: "BODY", text, ...(count ? { example: { body_text: [samples] } } : {}) }] },
   });
   return { name, language, status: body.status || "PENDING", category: body.category || category };
+}
+
+/** Message counts for the last 30 days, for the admin overview. */
+export async function whatsAppStats() {
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const [sent, failedSends, statuses, replies] = await Promise.all([
+    prisma.whatsAppEvent.count({ where: { kind: "SENT", status: "sent", createdAt: { gte: since } } }),
+    prisma.whatsAppEvent.count({ where: { kind: "SENT", status: "failed", createdAt: { gte: since } } }),
+    prisma.whatsAppEvent.groupBy({ by: ["status"], where: { kind: "STATUS", createdAt: { gte: since } }, _count: { _all: true } }),
+    prisma.whatsAppEvent.count({ where: { kind: "MESSAGE", createdAt: { gte: since } } }),
+  ]);
+  const by = (s: string) => statuses.find((r) => r.status === s)?._count._all || 0;
+  return { sent, delivered: by("delivered") + by("read"), read: by("read"), failed: failedSends + by("failed"), replies };
 }

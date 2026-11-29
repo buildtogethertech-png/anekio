@@ -12,7 +12,7 @@ import { istDay, usageSummary } from "./usage";
 import { CALL_OUTCOMES, HEALTH_SKIP_KINDS, healthOverview, schoolHealthDetail, type CallItem, type FixItem, type HealthScore, type HealthSkip, type SchoolHealth } from "./saas-health";
 import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
-import { listWhatsAppConnections, listWhatsAppTemplates, recentWhatsAppEvents, whatsappCloudConfig } from "./whatsapp-cloud";
+import { listWhatsAppConnections, listWhatsAppTemplates, recentWhatsAppEvents, whatsAppStats, whatsappCloudConfig } from "./whatsapp-cloud";
 function escapeHtml(value: unknown) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -1277,7 +1277,7 @@ export async function adminPortalHtml(input: {
         }
       </div></section>`;
   } else if (view === "whatsapp") {
-    body = await whatsappPageHtml(input.basePath, input.session);
+    body = await whatsappPageHtml(input.basePath, input.session, input.tab || "");
   } else if (view === "email") {
     const [settings, deliveries] = await Promise.all([getSaasEmailSettings(), listSaasEmailDeliveryLogs(25)]);
     const deliveryStatus = settings.enabled && settings.resendApiKeySet ? "ACTIVE" : settings.enabled ? "KEY REQUIRED" : "DISABLED";
@@ -1327,82 +1327,239 @@ export async function adminInvoicePrintHtml(id: string) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(invoice.number)}</title><style>body{font-family:Arial,sans-serif;color:#172033;margin:0}.invoice{max-width:820px;margin:30px auto;padding:40px;border:1px solid #ddd}.head,.row{display:flex;justify-content:space-between;gap:30px}.brand{font-size:26px;font-weight:800}.muted{color:#667085}.box{margin:30px 0;padding:20px;background:#f8fafc}.line{width:100%;border-collapse:collapse;margin-top:30px}.line th,.line td{padding:12px;border-bottom:1px solid #ddd;text-align:left}.line th:last-child,.line td:last-child{text-align:right}.totals{width:320px;margin:30px 0 0 auto}.totals div{display:flex;justify-content:space-between;padding:7px}.total{font-size:20px;font-weight:800;border-top:2px solid #172033}@media print{.invoice{border:0;margin:0;max-width:none}.no-print{display:none}}</style></head><body><main class="invoice"><button class="no-print" onclick="print()">Print / Save PDF</button><div class="head"><div><div class="brand">Anekio</div><div class="muted">Anekio SaaS</div></div><div><h1>INVOICE</h1><strong>${escapeHtml(invoice.number)}</strong></div></div><div class="box row"><div><span class="muted">BILL TO</span><h3>${escapeHtml(invoice.org.schoolName)}</h3><div>${escapeHtml(invoice.org.billingAddress || invoice.org.city)}<br>${escapeHtml(invoice.org.ownerEmail)}</div></div><div><span class="muted">INVOICE DATE</span><p>${dateLabel(invoice.issueDate)}</p><span class="muted">DUE DATE</span><p>${dateLabel(invoice.dueDate)}</p></div></div><table class="line"><thead><tr><th>Description</th><th>Qty</th><th>Rate</th><th>Tax</th><th>Amount</th></tr></thead><tbody><tr><td>${escapeHtml(invoice.description)}</td><td>${invoice.quantity}</td><td>${money(invoice.unitPrice)}</td><td>${invoice.taxPercent}%</td><td>${money(invoice.total)}</td></tr></tbody></table><div class="totals"><div><span>Subtotal</span><span>${money(invoice.subtotal)}</span></div><div><span>GST</span><span>${money(invoice.taxAmount)}</span></div><div class="total"><span>Total</span><span>${money(invoice.total)}</span></div></div></main></body></html>`;
 }
 
-async function whatsappPageHtml(basePath: string, session: SaasAdminSession) {
+const WA_CSS = `<style>
+.wa-hero{display:flex;gap:22px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:22px 24px;border-radius:16px;background:linear-gradient(135deg,#075e54,#128c7e 60%,#25d366);color:#fff;box-shadow:var(--shadow)}
+.wa-hero.off{background:linear-gradient(135deg,#334155,#475569)}
+.wa-id{display:flex;gap:16px;align-items:center;min-width:0}
+.wa-logo{width:54px;height:54px;border-radius:16px;background:rgba(255,255,255,.16);display:grid;place-items:center;flex:none}
+.wa-logo svg{width:30px;height:30px}
+.wa-num{font-size:24px;font-weight:800;letter-spacing:-.02em}
+.wa-sub{opacity:.85;font-size:13px;margin-top:2px}
+.wa-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+.wa-chip{font-size:11px;font-weight:800;padding:4px 9px;border-radius:999px;background:rgba(255,255,255,.18)}
+.wa-stats{display:grid;grid-template-columns:repeat(5,minmax(74px,1fr));gap:10px}
+.wa-stat{background:rgba(255,255,255,.13);border-radius:12px;padding:10px 12px;text-align:center}
+.wa-stat b{display:block;font-size:22px;line-height:1.1}
+.wa-stat span{font-size:11px;opacity:.85;font-weight:700}
+.wa-tabs{display:flex;gap:6px;margin:18px 0 4px;border-bottom:1px solid var(--line);overflow:auto}
+.wa-tabs a{padding:10px 14px;font-weight:750;color:var(--muted);border-bottom:2px solid transparent;white-space:nowrap}
+.wa-tabs a.on{color:#075e54;border-color:#25d366}
+.wa-tabs .n{display:inline-block;min-width:18px;margin-left:6px;padding:1px 6px;border-radius:999px;background:#eef2f6;font-size:11px;color:var(--ink);text-align:center}
+.wa-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:18px}
+.pill{display:inline-flex;align-items:center;gap:5px;border-radius:999px;padding:3px 9px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.02em;background:#f2f4f7;color:#475467}
+.pill.ok{background:#ecfdf3;color:#067647}.pill.wait{background:#fffaeb;color:#b54708}.pill.bad{background:#fef3f2;color:#b42318}.pill.info{background:#eff8ff;color:#175cd3}.pill.reply{background:#f4f3ff;color:#5925dc}
+.wa-steps{list-style:none;margin:0;padding:0}
+.wa-steps li{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-bottom:1px solid var(--line)}
+.wa-steps li:last-child{border:0}
+.wa-dot{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;font-size:12px;font-weight:900;flex:none;background:#f2f4f7;color:#98a2b3}
+.wa-dot.done{background:#25d366;color:#fff}
+.wa-steps b{display:block}
+.wa-bar{display:flex;height:10px;border-radius:999px;overflow:hidden;background:#f2f4f7;margin:10px 0 12px}
+.wa-bar i{display:block;height:100%}
+.wa-legend{display:flex;gap:16px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.wa-legend b{color:var(--ink);font-size:18px;margin-right:4px}
+.wa-tpl{border:1px solid var(--line);border-radius:12px;margin-bottom:10px;background:#fff}
+.wa-tpl>summary{list-style:none;cursor:pointer;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:14px 16px}
+.wa-tpl>summary::-webkit-details-marker{display:none}
+.wa-tpl-name{font-weight:800;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px}
+.wa-langs{display:flex;gap:6px;flex-wrap:wrap}
+.wa-tpl-body{padding:0 16px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
+.wa-bubble{background:#e7fed8;border-radius:12px 12px 12px 4px;padding:12px 14px;white-space:pre-wrap;font-size:13.5px;line-height:1.5;box-shadow:0 1px 1px rgba(0,0,0,.06)}
+.wa-bubble-wrap{background:#efeae2;border-radius:12px;padding:12px}
+.wa-bubble-meta{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12px;color:var(--muted);font-weight:700}
+.wa-var{background:#fff3c4;border-radius:4px;padding:0 3px;font-weight:700}
+.wa-reason{margin-top:8px;font-size:12px;color:var(--red);font-weight:700}
+.wa-toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px}
+.wa-send{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,.9fr);gap:18px;align-items:start}
+.wa-vars{display:grid;gap:10px;margin-top:12px}
+.wa-vars label{font-size:12px;font-weight:750;color:#344054}
+.wa-empty{padding:34px 20px;text-align:center;color:var(--muted)}
+.wa-empty strong{display:block;color:var(--ink);font-size:16px;margin-bottom:6px}
+.wa-act td{vertical-align:top}
+.wa-note{padding:12px 14px;border-radius:10px;background:#f8fafc;border:1px solid var(--line);font-size:13px;color:var(--muted)}
+@media(max-width:980px){.wa-grid,.wa-send{grid-template-columns:1fr}.wa-stats{grid-template-columns:repeat(3,1fr);width:100%}}
+@media(max-width:720px){.wa-hero{padding:18px}.wa-num{font-size:20px}.wa-stats{grid-template-columns:repeat(3,1fr)}}
+</style>`;
+
+const WA_ICON = `<svg viewBox="0 0 24 24" fill="#fff" aria-hidden="true"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2a8.2 8.2 0 0 1-4.2-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.3-.4.8-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5a1 1 0 0 0-.7.3 3 3 0 0 0-.9 2.2 5.2 5.2 0 0 0 1.1 2.7 11.8 11.8 0 0 0 4.5 4c1.7.7 2.3.8 3.2.6.5-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.2-1.2-.1-.1-.3-.2-.5-.3Z"/></svg>`;
+
+function waTone(status: string) {
+  const s = status.toUpperCase();
+  if (["APPROVED", "ACTIVE", "CONNECTED", "DELIVERED", "READ"].includes(s)) return "ok";
+  if (["PENDING", "IN_REVIEW", "SENT", "IN APPEAL"].includes(s)) return s === "SENT" ? "info" : "wait";
+  if (["REJECTED", "PAUSED", "DISABLED", "FAILED", "DISCONNECTED"].includes(s)) return "bad";
+  return "";
+}
+
+function waPill(status: string, label = status) {
+  const s = status.toUpperCase() === "APPROVED" ? "APPROVED" : status;
+  return `<span class="pill ${waTone(s)}">${escapeHtml(label.replaceAll("_", " ").toLowerCase())}</span>`;
+}
+
+function waLanguage(code: string) {
+  return ({ hi: "Hindi", en: "English", en_US: "English (US)", en_GB: "English (UK)" } as Record<string, string>)[code] || code;
+}
+
+/** Message text with {{n}} shown as highlighted chips. */
+function waBubbleText(text: string) {
+  return escapeHtml(text).replace(/\{\{(\d+)\}\}/g, '<span class="wa-var">{{$1}}</span>');
+}
+
+async function whatsappPageHtml(basePath: string, session: SaasAdminSession, tabInput: string) {
   const cfg = whatsappCloudConfig();
-  const [connections, events] = await Promise.all([listWhatsAppConnections(), recentWhatsAppEvents(30)]);
+  const [connections, events, stats] = await Promise.all([listWhatsAppConnections(), recentWhatsAppEvents(50), whatsAppStats()]);
   const live = connections.filter((c) => c.status === "CONNECTED");
   const platform = live.find((c) => !c.orgId);
-  const templates = platform ? await listWhatsAppTemplates(platform.id).catch((e) => (e instanceof Error ? e.message : "Could not load templates")) : [];
-  const missing = [!cfg.appId && "META_APP_ID", !cfg.configId && "META_WA_CONFIG_ID", !cfg.appSecret && "META_APP_SECRET", !cfg.verifyToken && "WHATSAPP_WEBHOOK_VERIFY_TOKEN"].filter(Boolean);
+  const templatesOrError = platform ? await listWhatsAppTemplates(platform.id).catch((e) => (e instanceof Error ? e.message : "Could not load templates")) : [];
+  const templates = typeof templatesOrError === "string" ? [] : templatesOrError;
+  const templateError = typeof templatesOrError === "string" ? templatesOrError : "";
+  const approved = templates.filter((t) => t.status === "APPROVED" && t.name !== "hello_world");
+  const pending = templates.filter((t) => ["PENDING", "IN_REVIEW", "IN APPEAL"].includes(t.status));
+  const rejected = templates.filter((t) => ["REJECTED", "PAUSED", "DISABLED"].includes(t.status));
+  const tabs = ["overview", "templates", "send", "activity", "setup"] as const;
+  const tab = (tabs as readonly string[]).includes(tabInput) ? tabInput : platform ? "overview" : "setup";
   const action = (path: string) => `${basePath}/settings/whatsapp/${path}`;
+  const tabLink = (key: string) => baseUrl(basePath, { view: "whatsapp", tab: key });
+  const hidden = (t: string) => `${csrfField(session)}<input type="hidden" name="tab" value="${t}">`;
+  const missing = [!cfg.appId && "META_APP_ID", !cfg.configId && "META_WA_CONFIG_ID", !cfg.appSecret && "META_APP_SECRET", !cfg.verifyToken && "WHATSAPP_WEBHOOK_VERIFY_TOKEN"].filter(Boolean);
 
-  const setup = missing.length
-    ? `<div class="flash error">Server setup needed: ${missing.map((m) => `<code>${m}</code>`).join(", ")}. Add them to the server .env and restart.</div>`
-    : "";
+  const hero = platform
+    ? `<section class="wa-hero"><div class="wa-id"><div class="wa-logo">${WA_ICON}</div><div><div class="wa-num">${escapeHtml(platform.displayPhone || platform.phoneNumberId)}</div><div class="wa-sub">${escapeHtml(platform.verifiedName || "Anekio")} · sends for every school without its own number</div><div class="wa-chips"><span class="wa-chip">● Connected</span>${platform.coexistence ? `<span class="wa-chip">Phone app + Anekio</span>` : `<span class="wa-chip">Anekio only</span>`}<span class="wa-chip">${approved.length} template${approved.length === 1 ? "" : "s"} ready</span></div></div></div>
+      <div class="wa-stats">${[["Sent", stats.sent], ["Delivered", stats.delivered], ["Read", stats.read], ["Failed", stats.failed], ["Replies", stats.replies]].map(([k, v]) => `<div class="wa-stat"><b>${v}</b><span>${k}</span></div>`).join("")}</div></section>`
+    : `<section class="wa-hero off"><div class="wa-id"><div class="wa-logo">${WA_ICON}</div><div><div class="wa-num">No number connected</div><div class="wa-sub">Connect Anekio's WhatsApp number to send fee reminders, receipts and alerts.</div></div></div><a class="btn" href="${tabLink("setup")}">Connect a number</a></section>`;
 
-  const connectPanel = `<section class="panel"><div class="panel-head"><h2>Connect a number</h2>${platform ? badge("ACTIVE") : badge("NOT CONNECTED")}</div><div class="panel-body">
-    <p class="muted">Meta opens a window. Log in with Facebook, choose the <strong>Anekio</strong> business, then pick how the number joins.</p>
-    <div class="actions">
-      <button class="btn primary" type="button" onclick="waConnect('coexistence')"${cfg.signupReady ? "" : " disabled"}>Connect my WhatsApp Business app number</button>
-      <button class="btn" type="button" onclick="waConnect('new')"${cfg.signupReady ? "" : " disabled"}>Connect a new number (not on any WhatsApp app)</button>
-    </div>
-    <p class="muted small">First button: the number keeps working in the WhatsApp Business app on your phone, and you scan a QR in the app. Second button: the number moves fully to Anekio and stops working in WhatsApp apps.</p>
-    <p class="muted small" id="wa-status"></p>
-    <form id="wa-connect-form" method="post" action="${action("connect")}" style="display:none">${csrfField(session)}
-      <input name="code"><input name="wabaId"><input name="phoneNumberId"><input name="businessId"><input name="mode"><input name="signupEvent">
-    </form>
-  </div></section>`;
+  const tabBar = `<nav class="wa-tabs">${[
+    ["overview", "Overview", ""],
+    ["templates", "Templates", String(templates.filter((t) => t.name !== "hello_world").length)],
+    ["send", "Send test", ""],
+    ["activity", "Activity", String(events.length)],
+    ["setup", "Setup", ""],
+  ]
+    .map(([k, label, n]) => `<a class="${tab === k ? "on" : ""}" href="${tabLink(k)}">${label}${n ? `<span class="n">${n}</span>` : ""}</a>`)
+    .join("")}</nav>`;
 
-  const manualPanel = `<section class="panel"><div class="panel-head"><h2>Manual connect (system user token)</h2><span class="muted small">For a number already in Meta</span></div><div class="panel-body">
-    <form method="post" action="${action("manual")}">${csrfField(session)}<div class="form-grid">
-      <div class="field"><label>WhatsApp account ID</label><input name="wabaId" required inputmode="numeric" placeholder="4839425146276401"><span class="muted small">Business Settings → WhatsApp / Messaging accounts → ID.</span></div>
-      <div class="field"><label>Phone number ID (optional)</label><input name="phoneNumberId" inputmode="numeric" placeholder="Leave blank to use the first number"></div>
-      <div class="field full"><label>System user token</label><input name="token" type="password" required autocomplete="off" placeholder="Paste the permanent token"><span class="muted small">Saved encrypted. It is never shown again.</span></div>
-      <div class="field full"><label><input type="checkbox" name="coexistence" value="1" checked style="width:auto"> This number also stays on the WhatsApp Business app</label></div>
-    </div><div class="form-actions"><button class="btn primary" type="submit">Save connection</button></div></form>
-  </div></section>`;
-
-  const connectionRows = connections.length
-    ? connections
-        .map(
-          (c) => `<tr><td><strong>${escapeHtml(c.displayPhone || c.phoneNumberId)}</strong><div class="muted small">${escapeHtml(c.verifiedName || "")}</div></td><td>${c.orgId ? "School" : "Anekio (all schools)"}</td><td>${c.coexistence ? "Phone app + Anekio" : "Anekio only"}</td><td>${badge(c.status === "CONNECTED" ? "ACTIVE" : "DISABLED")}</td><td class="small muted">${dateTimeLabel(c.updatedAt)}<br>${escapeHtml(c.connectedBy)}</td><td>${
-            c.status === "CONNECTED"
-              ? `<form method="post" action="${action("disconnect")}" onsubmit="return confirm('Stop sending from this number? It stays in Meta; you can connect it again.')">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(c.id)}"><button class="btn danger" type="submit">Stop using</button></form>`
-              : ""
-          }</td></tr>`
-        )
-        .join("")
-    : `<tr><td colspan="6"><div class="empty"><strong>No number connected yet</strong>Use the button above.</div></td></tr>`;
-
-  const templateList = typeof templates === "string"
-    ? `<p class="flash error">${escapeHtml(templates)}</p>`
-    : templates.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Template</th><th>Language</th><th>Category</th><th>Status</th></tr></thead><tbody>${templates
-          .map((t) => `<tr><td>${escapeHtml(t.name)}</td><td>${escapeHtml(t.language)}</td><td>${escapeHtml(t.category)}</td><td>${badge(t.status === "APPROVED" ? "ACTIVE" : t.status)}</td></tr>`)
+  const activityRows = (rows: typeof events) =>
+    rows.length
+      ? `<div class="table-wrap"><table class="wa-act"><thead><tr><th>When</th><th>What</th><th>Phone</th><th>Template / message</th></tr></thead><tbody>${rows
+          .map((e) => {
+            const label = e.kind === "MESSAGE" ? `<span class="pill reply">reply</span>` : e.kind === "SENT" ? waPill(e.status === "failed" ? "FAILED" : "SENT", e.status === "failed" ? "send failed" : "sent") : e.kind === "STATUS" ? waPill(e.status.toUpperCase(), e.status) : `<span class="pill">${escapeHtml(e.kind.toLowerCase())}</span>`;
+            return `<tr><td class="small muted">${dateTimeLabel(e.createdAt)}</td><td>${label}</td><td>${escapeHtml(e.peerPhone ? `+${e.peerPhone}` : "")}</td><td>${escapeHtml(e.template || e.body || "")}${e.error ? `<div class="small" style="color:var(--red);margin-top:3px">${escapeHtml(e.error)}</div>` : ""}</td></tr>`;
+          })
           .join("")}</tbody></table></div>`
-      : `<p class="muted">${platform ? "No templates in this WhatsApp account yet. Create them in WhatsApp Manager → Message templates." : "Connect a number to see its templates."}</p>`;
+      : `<div class="wa-empty"><strong>Nothing yet</strong>Sends, delivery ticks and parent replies show here.</div>`;
 
-  const testPanel = platform
-    ? `<section class="panel"><div class="panel-head"><h2>Send a test message</h2><span class="muted small">From ${escapeHtml(platform.displayPhone)}</span></div><div class="panel-body">
-      <form method="post" action="${action("test")}">${csrfField(session)}<div class="form-grid">
-        <div class="field"><label>To (Indian mobile)</label><input name="phone" required inputmode="tel" placeholder="98765 43210"></div>
-        <div class="field"><label>Template name</label><input name="template" required value="hello_world"></div>
-        <div class="field"><label>Language code</label><input name="language" required value="en_US"><span class="muted small">hello_world uses en_US. Your Hindi templates use hi, English ones en.</span></div>
-        <div class="field"><label>Values, in order</label><input name="params" placeholder="Ramesh Kumar | Sri Ramakrishna School | Aarav Kumar"><span class="muted small">Separate {{1}}, {{2}}… with a | sign. Leave blank for hello_world.</span></div>
-      </div><div class="form-actions"><button class="btn primary" type="submit">Send test</button></div></form>
-    </div></section>`
-    : "";
-
-  const eventRows = events.length
-    ? events
-        .map(
-          (e) => `<tr><td class="small muted">${dateTimeLabel(e.createdAt)}</td><td>${escapeHtml(e.kind)}</td><td>${escapeHtml(e.status)}</td><td>${escapeHtml(e.peerPhone)}</td><td>${escapeHtml(e.template || e.body)}${e.error ? `<div class="small" style="color:var(--red)">${escapeHtml(e.error)}</div>` : ""}</td></tr>`
-        )
-        .join("")
-    : `<tr><td colspan="5"><div class="empty"><strong>Nothing yet</strong>Sends, delivery ticks and replies show here.</div></td></tr>`;
-
-  const script = cfg.signupReady
-    ? `<script>
+  let content = "";
+  if (tab === "overview") {
+    const total = Math.max(1, approved.length + pending.length + rejected.length);
+    const webhookSeen = events.some((e) => e.kind === "STATUS" || e.kind === "MESSAGE");
+    const steps: [boolean, string, string, string][] = [
+      [Boolean(platform), "Number connected", platform ? `${platform.displayPhone} is linked to Anekio.` : "Connect a number in Setup.", "setup"],
+      [approved.length > 0, "Templates approved", approved.length ? `${approved.length} ready to send.` : pending.length ? `${pending.length} waiting for Meta's review.` : "Send the standard fee templates to Meta.", "templates"],
+      [stats.sent > 0, "First message sent", stats.sent ? `${stats.sent} sent in the last 30 days.` : "Send a test from an approved template.", "send"],
+      [webhookSeen, "Delivery ticks arriving", webhookSeen ? "Meta's webhook reaches Anekio." : "Set the webhook in Meta → WhatsApp → Configuration.", "setup"],
+    ];
+    content = `<div class="wa-grid">
+      <section class="panel"><div class="panel-head"><h2>Getting ready</h2><span class="muted small">${steps.filter((s) => s[0]).length} of ${steps.length} done</span></div><div class="panel-body"><ul class="wa-steps">${steps
+        .map(([done, title, text, link], i) => `<li><span class="wa-dot ${done ? "done" : ""}">${done ? "✓" : i + 1}</span><div style="flex:1"><b>${title}</b><span class="muted small">${escapeHtml(text)}</span></div>${done ? "" : `<a class="btn" href="${tabLink(link)}">Open</a>`}</li>`)
+        .join("")}</ul></div></section>
+      <section class="panel"><div class="panel-head"><h2>Templates</h2><a class="small" style="color:var(--brand);font-weight:800" href="${tabLink("templates")}">See all →</a></div><div class="panel-body">
+        ${templateError ? `<div class="flash error">${escapeHtml(templateError)}</div>` : ""}
+        <div class="wa-bar"><i style="width:${(approved.length / total) * 100}%;background:#25d366"></i><i style="width:${(pending.length / total) * 100}%;background:#fdb022"></i><i style="width:${(rejected.length / total) * 100}%;background:#f04438"></i></div>
+        <div class="wa-legend"><span><b>${approved.length}</b>approved</span><span><b>${pending.length}</b>in review</span><span><b>${rejected.length}</b>rejected</span></div>
+        <p class="muted small" style="margin:14px 0 0">Meta reviews new templates, usually within minutes to a few hours. Only approved templates can be sent.</p>
+      </div></section>
+    </div>
+    <section class="panel"><div class="panel-head"><h2>Latest activity</h2><a class="small" style="color:var(--brand);font-weight:800" href="${tabLink("activity")}">See all →</a></div>${activityRows(events.slice(0, 6))}</section>`;
+  } else if (tab === "templates") {
+    const groups = new Map<string, typeof templates>();
+    for (const t of templates) groups.set(t.name, [...(groups.get(t.name) || []), t]);
+    const cards = [...groups.entries()]
+      .map(([name, rows]) => {
+        const worst = rows.some((r) => waTone(r.status) === "bad") ? "REJECTED" : rows.some((r) => waTone(r.status) === "wait") ? "PENDING" : "APPROVED";
+        return `<details class="wa-tpl"${worst === "REJECTED" ? " open" : ""}><summary><div><div class="wa-tpl-name">${escapeHtml(name)}</div><div class="muted small" style="margin-top:4px">${escapeHtml(rows[0].category.toLowerCase())}</div></div><div class="wa-langs">${rows
+          .map((r) => `${waPill(r.status, `${waLanguage(r.language)} · ${r.status === "APPROVED" ? "approved" : r.status.toLowerCase().replaceAll("_", " ")}`)}`)
+          .join("")}</div></summary><div class="wa-tpl-body">${rows
+          .map((r) => `<div class="wa-bubble-wrap"><div class="wa-bubble-meta"><span>${escapeHtml(waLanguage(r.language))}</span>${waPill(r.status, r.status === "APPROVED" ? "approved" : r.status)}</div><div class="wa-bubble">${waBubbleText(r.text || "(no text)")}</div>${r.rejectedReason ? `<div class="wa-reason">Meta: ${escapeHtml(r.rejectedReason.replaceAll("_", " ").toLowerCase())}</div>` : ""}</div>`)
+          .join("")}</div></details>`;
+      })
+      .join("");
+    content = platform
+      ? `<div class="wa-toolbar" style="margin-top:16px"><div class="wa-legend"><span><b>${approved.length}</b>approved</span><span><b>${pending.length}</b>in review</span><span><b>${rejected.length}</b>rejected</span></div><div class="actions">
+          <form method="post" action="${action("templates")}">${hidden("templates")}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><button class="btn" type="submit">Send standard fee templates</button></form>
+          <a class="btn primary" href="#new-template" onclick="document.getElementById('new-template').open=true">+ New template</a></div></div>
+        ${templateError ? `<div class="flash error">${escapeHtml(templateError)}</div>` : ""}
+        <details class="wa-tpl" id="new-template"><summary><div><div class="wa-tpl-name" style="font-family:inherit;font-size:15px">Create a template</div><div class="muted small" style="margin-top:4px">Sent to Meta for review. Use {{1}}, {{2}}… for values.</div></div><span class="pill info">new</span></summary>
+          <div style="padding:0 16px 16px"><form method="post" action="${action("create-template")}">${hidden("templates")}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><div class="form-grid">
+            <div class="field"><label>Template name</label><input name="name" required placeholder="school_notice" pattern="[a-z0-9_]{3,60}"><span class="muted small">Lowercase letters, numbers and _ only.</span></div>
+            <div class="field"><label>Language</label><select name="language"><option value="en">English (en)</option><option value="hi">Hindi (hi)</option></select></div>
+            <div class="field"><label>Category</label><select name="category"><option value="UTILITY">Utility · reminders, receipts, alerts</option><option value="MARKETING">Marketing · offers, admissions</option></select></div>
+            <div class="field"><label>Sample values, in order</label><input name="samples" placeholder="Ramesh Kumar | Sri Ramakrishna School | School is closed tomorrow."><span class="muted small">One per {{1}}, {{2}}…, separated by |.</span></div>
+            <div class="field full"><label>Message text</label><textarea name="body" required rows="5" placeholder="Dear {{1}},&#10;Notice from {{2}}: {{3}}&#10;Thank you."></textarea><span class="muted small">The text cannot start or end with a variable.</span></div>
+          </div><div class="form-actions"><button class="btn primary" type="submit">Create template</button></div></form></div></details>
+        ${cards || `<div class="panel"><div class="wa-empty"><strong>No templates yet</strong>Use “Send standard fee templates” to add Anekio's fee and attendance templates.</div></div>`}`
+      : `<section class="panel"><div class="wa-empty"><strong>Connect a number first</strong>Templates live in the connected WhatsApp account. <a href="${tabLink("setup")}">Open Setup</a></div></section>`;
+  } else if (tab === "send") {
+    const options = approved.map((t) => ({ key: `${t.name}::${t.language}`, label: `${t.name} · ${waLanguage(t.language)}`, text: t.text }));
+    const json = JSON.stringify(options).replace(/</g, "\\u003c");
+    content = !platform
+      ? `<section class="panel"><div class="wa-empty"><strong>Connect a number first</strong><a href="${tabLink("setup")}">Open Setup</a></div></section>`
+      : !options.length
+        ? `<section class="panel"><div class="wa-empty"><strong>No approved template yet</strong>${pending.length} template${pending.length === 1 ? " is" : "s are"} waiting for Meta's review. Real numbers can only send approved templates (hello_world works only from Meta's test number).</div></section>`
+        : `<section class="panel"><div class="panel-head"><h2>Send a test message</h2><span class="muted small">From ${escapeHtml(platform.displayPhone)}</span></div><div class="panel-body"><div class="wa-send">
+          <form method="post" action="${action("test")}" id="wa-send-form">${hidden("send")}<input type="hidden" name="template"><input type="hidden" name="language"><input type="hidden" name="params">
+            <div class="field"><label>Send to (Indian mobile)</label><input name="phone" required inputmode="tel" placeholder="98765 43210"></div>
+            <div class="field" style="margin-top:12px"><label>Template</label><select id="wa-pick">${options.map((o) => `<option value="${escapeHtml(o.key)}">${escapeHtml(o.label)}</option>`).join("")}</select></div>
+            <div class="wa-vars" id="wa-vars"></div>
+            <div class="form-actions"><button class="btn primary" type="submit">Send test</button></div>
+          </form>
+          <div><div class="wa-bubble-wrap"><div class="wa-bubble-meta"><span>Preview</span><span>WhatsApp</span></div><div class="wa-bubble" id="wa-preview"></div></div><p class="muted small">The message goes to the number above with these values. Delivery ticks show in Activity.</p></div>
+        </div></div></section>
+        <script>(function(){var T=${json};var pick=document.getElementById('wa-pick'),vars=document.getElementById('wa-vars'),prev=document.getElementById('wa-preview'),f=document.getElementById('wa-send-form');
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function cur(){return T.find(function(t){return t.key===pick.value})||T[0]}
+function count(t){var m=t.text.match(/\\{\\{(\\d+)\\}\\}/g)||[];var n=0;m.forEach(function(x){n=Math.max(n,+x.replace(/\\D/g,''))});return n}
+function vals(){return Array.prototype.map.call(vars.querySelectorAll('input'),function(i){return i.value})}
+function draw(){var t=cur(),v=vals();prev.innerHTML=esc(t.text).replace(/\\{\\{(\\d+)\\}\\}/g,function(_,n){var x=v[n-1];return '<span class="wa-var">'+(x?esc(x):'{{'+n+'}}')+'</span>'})}
+function build(){var t=cur(),n=count(t),h='';for(var i=1;i<=n;i++)h+='<div class="field"><label>Value {{'+i+'}}</label><input data-i="'+i+'" required></div>';vars.innerHTML=h;vars.querySelectorAll('input').forEach(function(i){i.addEventListener('input',draw)});draw()}
+pick.addEventListener('change',build);f.addEventListener('submit',function(){var t=cur(),p=t.key.split('::');f.elements.namedItem('template').value=p[0];f.elements.namedItem('language').value=p[1];f.elements.namedItem('params').value=vals().join(' | ')});build()})();</script>`;
+  } else if (tab === "activity") {
+    content = `<section class="panel"><div class="panel-head"><h2>Activity</h2><span class="muted small">Last ${events.length} events · sends, delivery ticks and replies</span></div>${activityRows(events)}</section>`;
+  } else {
+    const setup = missing.length ? `<div class="flash error">Server setup needed: ${missing.map((m) => `<code>${m}</code>`).join(", ")}.</div>` : "";
+    const rows = connections.length
+      ? connections
+          .map(
+            (c) => `<tr><td><strong>${escapeHtml(c.displayPhone || c.phoneNumberId)}</strong><div class="muted small">${escapeHtml(c.verifiedName || "")} · account ${escapeHtml(c.wabaId)}</div></td><td>${c.orgId ? "One school" : "Anekio (all schools)"}</td><td>${c.coexistence ? "Phone app + Anekio" : "Anekio only"}</td><td>${waPill(c.status)}</td><td class="small muted">${dateTimeLabel(c.updatedAt)}</td><td>${
+              c.status === "CONNECTED"
+                ? `<form method="post" action="${action("disconnect")}" onsubmit="return confirm('Stop sending from this number? You can connect it again later.')">${hidden("setup")}<input type="hidden" name="id" value="${escapeHtml(c.id)}"><button class="btn danger" type="submit">Stop using</button></form>`
+                : ""
+            }</td></tr>`
+          )
+          .join("")
+      : `<tr><td colspan="6"><div class="wa-empty"><strong>No number connected yet</strong></div></td></tr>`;
+    content = `${setup}
+      <section class="panel"><div class="panel-head"><h2>Connected numbers</h2><span class="muted small">${live.length} active</span></div><div class="table-wrap"><table><thead><tr><th>Number</th><th>Sends for</th><th>Works in</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${rows}</tbody></table></div></section>
+      <div class="wa-grid">
+        <section class="panel"><div class="panel-head"><h2>Connect with a token</h2><span class="pill ok">works now</span></div><div class="panel-body">
+          <p class="muted small" style="margin-top:0">For a number already in Meta. Use a permanent system user token from Business Settings → System users.</p>
+          <form method="post" action="${action("manual")}">${hidden("setup")}<div class="stack">
+            <div class="field"><label>WhatsApp account ID</label><input name="wabaId" required inputmode="numeric" placeholder="4839425146276401" value="${escapeHtml(platform?.wabaId || "")}"></div>
+            <div class="field"><label>Phone number ID <span class="muted">(optional)</span></label><input name="phoneNumberId" inputmode="numeric" placeholder="Blank = first number in the account"></div>
+            <div class="field"><label>System user token</label><input name="token" type="password" required autocomplete="off" placeholder="${platform ? "Saved · paste a new one only to replace it" : "Paste the permanent token"}"><span class="muted small">Stored encrypted and never shown again.</span></div>
+            <label class="small" style="display:flex;gap:8px;align-items:center"><input type="checkbox" name="coexistence" value="1" ${!platform || platform.coexistence ? "checked" : ""}> The number also stays on the WhatsApp Business app</label>
+          </div><div class="form-actions"><button class="btn primary" type="submit">${platform ? "Update connection" : "Save connection"}</button></div></form>
+        </div></section>
+        <section class="panel"><div class="panel-head"><h2>Connect with Facebook</h2><span class="pill wait">after Tech Provider</span></div><div class="panel-body">
+          <p class="muted small" style="margin-top:0">Meta's Embedded Signup. It needs Anekio's Tech Provider approval; until then use the token form.</p>
+          <div class="stack"><button class="btn" type="button" onclick="waConnect('coexistence')"${cfg.signupReady ? "" : " disabled"}>Connect a WhatsApp Business app number</button><button class="btn" type="button" onclick="waConnect('new')"${cfg.signupReady ? "" : " disabled"}>Connect a new number</button></div>
+          <p class="muted small" id="wa-status"></p>
+          <form id="wa-connect-form" method="post" action="${action("connect")}" style="display:none">${hidden("setup")}<input name="code"><input name="wabaId"><input name="phoneNumberId"><input name="businessId"><input name="mode"><input name="signupEvent"></form>
+          <div class="wa-note" style="margin-top:14px">Webhook for delivery ticks and replies: <code>https://admin.anekio.com/api/whatsapp/webhook</code> · field <code>messages</code></div>
+        </div></section>
+      </div>
+      ${
+        cfg.signupReady
+          ? `<script>
 window.fbAsyncInit=function(){FB.init({appId:${JSON.stringify(cfg.appId)},autoLogAppEvents:true,xfbml:false,version:${JSON.stringify(cfg.graphVersion)}});};
 var waSession={},waEvent='';
 window.addEventListener('message',function(e){var host='';try{host=new URL(e.origin).hostname}catch(_){return}if(!/(^|\\.)facebook\\.com$/.test(host))return;try{var d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(d&&d.type==='WA_EMBEDDED_SIGNUP'){waEvent=String(d.event||'');if(d.data)waSession=d.data;if(d.event==='CANCEL')document.getElementById('wa-status').textContent='Signup was closed before it finished.';}}catch(_){}});
@@ -1411,22 +1568,9 @@ FB.login(function(r){var code=r&&r.authResponse&&r.authResponse.code;if(!code){d
 setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=function(n,v){f.elements.namedItem(n).value=v||''};set('code',code);set('wabaId',waSession.waba_id);set('phoneNumberId',waSession.phone_number_id);set('businessId',waSession.business_id);set('mode',mode);set('signupEvent',waEvent);f.submit()},800)},
 {config_id:${JSON.stringify(cfg.configId)},response_type:'code',override_default_response_type:true,extras:extras});}
 </script><script async defer crossorigin="anonymous" src="https://connect.facebook.net/en_US/sdk.js"></script>`
-    : "";
+          : ""
+      }`;
+  }
 
-  return `${pageHead("WhatsApp", "Meta Cloud API, without AiSensy. Anekio's number sends for every school that has not connected its own.")}
-    ${setup}${connectPanel}${manualPanel}
-    <section class="panel"><div class="panel-head"><h2>Connected numbers</h2><span class="muted small">${live.length} active</span></div><div class="table-wrap"><table><thead><tr><th>Number</th><th>Used for</th><th>Where it works</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${connectionRows}</tbody></table></div></section>
-    <section class="panel"><div class="panel-head"><h2>Templates</h2><span class="muted small">From Meta, live</span></div><div class="panel-body">${templateList}${platform ? `<form method="post" action="${action("templates")}" style="margin-top:14px">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><button class="btn" type="submit">Send Anekio's fee templates to Meta (Hindi + English)</button><span class="muted small" style="margin-left:10px">Creates the 6 standard Utility templates; ones already there are skipped.</span></form>` : ""}</div></section>
-    ${platform ? `<section class="panel"><div class="panel-head"><h2>Create a template</h2><span class="muted small">Sent to Meta for review</span></div><div class="panel-body">
-      <form method="post" action="${action("create-template")}">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><div class="form-grid">
-        <div class="field"><label>Template name</label><input name="name" required placeholder="school_notice" pattern="[a-z0-9_]{3,60}"><span class="muted small">Lowercase, numbers and _ only.</span></div>
-        <div class="field"><label>Language</label><select name="language"><option value="en">English (en)</option><option value="hi">Hindi (hi)</option></select></div>
-        <div class="field"><label>Category</label><select name="category"><option value="UTILITY">Utility (reminders, receipts, alerts)</option><option value="MARKETING">Marketing</option></select></div>
-        <div class="field"><label>Sample values, in order</label><input name="samples" placeholder="Ramesh Kumar | Sri Ramakrishna School | School is closed tomorrow."><span class="muted small">One for each {{1}}, {{2}}…, separated by |.</span></div>
-        <div class="field full"><label>Message text</label><textarea name="body" required rows="5" placeholder="Dear {{1}},&#10;Notice from {{2}}: {{3}}&#10;Thank you."></textarea><span class="muted small">Use {{1}}, {{2}}… for values. The text cannot start or end with a variable.</span></div>
-      </div><div class="form-actions"><button class="btn primary" type="submit">Create template</button></div></form>
-    </div></section>` : ""}
-    ${testPanel}
-    <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="muted small">Last 30</span></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Kind</th><th>Status</th><th>Phone</th><th>Template / text</th></tr></thead><tbody>${eventRows}</tbody></table></div></section>
-    ${script}`;
+  return `${WA_CSS}${pageHead("WhatsApp", "Fee reminders, receipts and alerts on WhatsApp, straight through Meta.")}${hero}${tabBar}${content}`;
 }

@@ -1360,7 +1360,8 @@ app.post(["/settings/whatsapp/:act", "/anekio-admin/settings/whatsapp/:act"], as
   if (!adminRouteRequest(req)) return next();
   const session = requireAdminAction(req, res);
   if (!session) return;
-  const back = (key: "saved" | "error", text: string) => res.redirect(303, `${adminBase(req) || "/"}?view=whatsapp&${key}=${encodeURIComponent(text)}`);
+  const tab = /^[a-z]{3,12}$/.test(String(req.body?.tab || "")) ? `&tab=${req.body.tab}` : "";
+  const back = (key: "saved" | "error", text: string) => res.redirect(303, `${adminBase(req) || "/"}?view=whatsapp${tab}&${key}=${encodeURIComponent(text)}`);
   try {
     const body = req.body || {};
     if (req.params.act === "connect") {
