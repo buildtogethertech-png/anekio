@@ -1349,7 +1349,7 @@ async function whatsappPageHtml(basePath: string, session: SaasAdminSession) {
     <p class="muted small">First button: the number keeps working in the WhatsApp Business app on your phone, and you scan a QR in the app. Second button: the number moves fully to Anekio and stops working in WhatsApp apps.</p>
     <p class="muted small" id="wa-status"></p>
     <form id="wa-connect-form" method="post" action="${action("connect")}" style="display:none">${csrfField(session)}
-      <input name="code"><input name="wabaId"><input name="phoneNumberId"><input name="businessId"><input name="mode">
+      <input name="code"><input name="wabaId"><input name="phoneNumberId"><input name="businessId"><input name="mode"><input name="signupEvent">
     </form>
   </div></section>`;
 
@@ -1395,11 +1395,11 @@ async function whatsappPageHtml(basePath: string, session: SaasAdminSession) {
   const script = cfg.signupReady
     ? `<script>
 window.fbAsyncInit=function(){FB.init({appId:${JSON.stringify(cfg.appId)},autoLogAppEvents:true,xfbml:false,version:${JSON.stringify(cfg.graphVersion)}});};
-var waSession={};
-window.addEventListener('message',function(e){var host='';try{host=new URL(e.origin).hostname}catch(_){return}if(!/(^|\\.)facebook\\.com$/.test(host))return;try{var d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(d&&d.type==='WA_EMBEDDED_SIGNUP'){if(d.data)waSession=d.data;if(d.event==='CANCEL')document.getElementById('wa-status').textContent='Signup was closed before it finished.';}}catch(_){}});
+var waSession={},waEvent='';
+window.addEventListener('message',function(e){var host='';try{host=new URL(e.origin).hostname}catch(_){return}if(!/(^|\\.)facebook\\.com$/.test(host))return;try{var d=typeof e.data==='string'?JSON.parse(e.data):e.data;if(d&&d.type==='WA_EMBEDDED_SIGNUP'){waEvent=String(d.event||'');if(d.data)waSession=d.data;if(d.event==='CANCEL')document.getElementById('wa-status').textContent='Signup was closed before it finished.';}}catch(_){}});
 function waConnect(mode){if(!window.FB){document.getElementById('wa-status').textContent='Meta is still loading. Try again in a few seconds.';return}waSession={};var extras={setup:{},sessionInfoVersion:'3'};if(mode==='coexistence')extras.featureType='whatsapp_business_app_onboarding';
 FB.login(function(r){var code=r&&r.authResponse&&r.authResponse.code;if(!code){document.getElementById('wa-status').textContent='Meta did not finish. Nothing was connected.';return}document.getElementById('wa-status').textContent='Saving the connection…';
-setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=function(n,v){f.elements.namedItem(n).value=v||''};set('code',code);set('wabaId',waSession.waba_id);set('phoneNumberId',waSession.phone_number_id);set('businessId',waSession.business_id);set('mode',mode);f.submit()},800)},
+setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=function(n,v){f.elements.namedItem(n).value=v||''};set('code',code);set('wabaId',waSession.waba_id);set('phoneNumberId',waSession.phone_number_id);set('businessId',waSession.business_id);set('mode',mode);set('signupEvent',waEvent);f.submit()},800)},
 {config_id:${JSON.stringify(cfg.configId)},response_type:'code',override_default_response_type:true,extras:extras});}
 </script><script async defer crossorigin="anonymous" src="https://connect.facebook.net/en_US/sdk.js"></script>`
     : "";

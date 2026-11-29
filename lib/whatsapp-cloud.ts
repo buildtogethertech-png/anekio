@@ -76,6 +76,16 @@ async function exchangeCode(code: string) {
   return body.access_token;
 }
 
+async function sharedWabaIds(token: string) {
+  const { appId, appSecret } = whatsappCloudConfig();
+  const body = await graph<{ data?: { granular_scopes?: { scope: string; target_ids?: string[] }[] } }>("debug_token", `${appId}|${appSecret}`, {
+    query: { input_token: token },
+  });
+  const scopes = body.data?.granular_scopes || [];
+  const pick = (scope: string) => scopes.find((s) => s.scope === scope)?.target_ids || [];
+  return [...new Set([...pick("whatsapp_business_management"), ...pick("whatsapp_business_messaging")])];
+}
+
 export async function connectWhatsApp(
   input: { code?: unknown; wabaId?: unknown; phoneNumberId?: unknown; businessId?: unknown; mode?: unknown; orgId?: string | null },
   actorEmail: string
@@ -86,9 +96,11 @@ export async function connectWhatsApp(
   let phoneNumberId = String(input.phoneNumberId || "").trim();
   const coexistence = input.mode === "coexistence";
   if (!code) throw new Error("Meta did not finish the signup. Please try again.");
-  if (!wabaId) throw new Error("Meta did not share the WhatsApp account. Please try again and allow access to it.");
 
   const token = await exchangeCode(code);
+  // The popup's session message sometimes does not arrive; the token itself says which WhatsApp account was shared.
+  if (!wabaId) wabaId = (await sharedWabaIds(token))[0] || "";
+  if (!wabaId) throw new Error("Meta did not share a WhatsApp account. Run Connect again and finish every step, including choosing the number.");
   if (!phoneNumberId) {
     const numbers = await graph<{ data?: { id: string }[] }>(`${wabaId}/phone_numbers`, token);
     phoneNumberId = numbers.data?.[0]?.id || "";

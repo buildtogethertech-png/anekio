@@ -1354,6 +1354,7 @@ app.post(["/settings/whatsapp/:act", "/anekio-admin/settings/whatsapp/:act"], as
   try {
     const body = req.body || {};
     if (req.params.act === "connect") {
+      console.info(JSON.stringify({ lvl: "info", msg: "whatsapp_connect", event: String(body.signupEvent || ""), mode: String(body.mode || ""), hasWaba: Boolean(body.wabaId), hasPhone: Boolean(body.phoneNumberId) }));
       const row = await connectWhatsApp(body, session.email);
       return back("saved", `WhatsApp ${row.displayPhone || "number"} connected.`);
     }
