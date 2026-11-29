@@ -1353,6 +1353,15 @@ async function whatsappPageHtml(basePath: string, session: SaasAdminSession) {
     </form>
   </div></section>`;
 
+  const manualPanel = `<section class="panel"><div class="panel-head"><h2>Manual connect (system user token)</h2><span class="muted small">For a number already in Meta</span></div><div class="panel-body">
+    <form method="post" action="${action("manual")}">${csrfField(session)}<div class="form-grid">
+      <div class="field"><label>WhatsApp account ID</label><input name="wabaId" required inputmode="numeric" placeholder="4839425146276401"><span class="muted small">Business Settings → WhatsApp / Messaging accounts → ID.</span></div>
+      <div class="field"><label>Phone number ID (optional)</label><input name="phoneNumberId" inputmode="numeric" placeholder="Leave blank to use the first number"></div>
+      <div class="field full"><label>System user token</label><input name="token" type="password" required autocomplete="off" placeholder="Paste the permanent token"><span class="muted small">Saved encrypted. It is never shown again.</span></div>
+      <div class="field full"><label><input type="checkbox" name="coexistence" value="1" checked style="width:auto"> This number also stays on the WhatsApp Business app</label></div>
+    </div><div class="form-actions"><button class="btn primary" type="submit">Save connection</button></div></form>
+  </div></section>`;
+
   const connectionRows = connections.length
     ? connections
         .map(
@@ -1405,9 +1414,9 @@ setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=funct
     : "";
 
   return `${pageHead("WhatsApp", "Meta Cloud API, without AiSensy. Anekio's number sends for every school that has not connected its own.")}
-    ${setup}${connectPanel}
+    ${setup}${connectPanel}${manualPanel}
     <section class="panel"><div class="panel-head"><h2>Connected numbers</h2><span class="muted small">${live.length} active</span></div><div class="table-wrap"><table><thead><tr><th>Number</th><th>Used for</th><th>Where it works</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${connectionRows}</tbody></table></div></section>
-    <section class="panel"><div class="panel-head"><h2>Templates</h2><span class="muted small">From Meta, live</span></div><div class="panel-body">${templateList}</div></section>
+    <section class="panel"><div class="panel-head"><h2>Templates</h2><span class="muted small">From Meta, live</span></div><div class="panel-body">${templateList}${platform ? `<form method="post" action="${action("templates")}" style="margin-top:14px">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><button class="btn" type="submit">Send Anekio's fee templates to Meta (Hindi + English)</button><span class="muted small" style="margin-left:10px">Creates the 6 standard Utility templates; ones already there are skipped.</span></form>` : ""}</div></section>
     ${testPanel}
     <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="muted small">Last 30</span></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Kind</th><th>Status</th><th>Phone</th><th>Template / text</th></tr></thead><tbody>${eventRows}</tbody></table></div></section>
     ${script}`;

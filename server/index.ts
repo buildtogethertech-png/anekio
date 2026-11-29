@@ -112,7 +112,7 @@ import { adminInvoicePdf } from "../lib/saas-invoice-pdf";
 import { sendSaasEmailEvent } from "../lib/saas-email";
 import { createPaymentLink, createPlan, getPaymentLink, markCouponUsed, quoteForSchool, setCouponActive, setPlanActive, updateSitePricing } from "../lib/saas-pricing";
 import { createAddon, setAddonActive } from "../lib/saas-addons";
-import { connectWhatsApp, disconnectWhatsApp, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
+import { connectWhatsApp, connectWhatsAppManual, disconnectWhatsApp, submitAnekioTemplates, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
 import { privacyPolicyHtml } from "../lib/privacy-policy";
@@ -1357,6 +1357,17 @@ app.post(["/settings/whatsapp/:act", "/anekio-admin/settings/whatsapp/:act"], as
       console.info(JSON.stringify({ lvl: "info", msg: "whatsapp_connect", event: String(body.signupEvent || ""), mode: String(body.mode || ""), hasWaba: Boolean(body.wabaId), hasPhone: Boolean(body.phoneNumberId) }));
       const row = await connectWhatsApp(body, session.email);
       return back("saved", `WhatsApp ${row.displayPhone || "number"} connected.`);
+    }
+    if (req.params.act === "manual") {
+      const row = await connectWhatsAppManual(body, session.email);
+      return back("saved", `WhatsApp ${row.displayPhone || "number"} connected with the system user token.`);
+    }
+    if (req.params.act === "templates") {
+      const results = await submitAnekioTemplates(String(body.id || ""));
+      const failed = results.filter((r) => r.result.startsWith("error"));
+      const summary = `${results.length - failed.length} of ${results.length} templates sent or already there.`;
+      if (failed.length) return back("error", `${summary} Failed: ${failed.slice(0, 3).map((r) => `${r.template} (${r.language}): ${r.result.slice(7)}`).join(" · ")}`);
+      return back("saved", `${summary} Meta reviews them; status shows in the Templates list.`);
     }
     if (req.params.act === "disconnect") {
       const row = await disconnectWhatsApp(String(body.id || ""), session.email);

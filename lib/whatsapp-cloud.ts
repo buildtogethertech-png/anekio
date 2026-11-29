@@ -240,3 +240,105 @@ export async function recordWhatsAppWebhook(payload: unknown) {
   if (rows.length) await prisma.whatsAppEvent.createMany({ data: rows });
   return rows.length;
 }
+
+/**
+ * Connect a number that is already in Meta (e.g. joined through the WhatsApp Business app) with a
+ * permanent system-user token. No Embedded Signup and no phone registration: the number keeps its state.
+ */
+export async function connectWhatsAppManual(input: { wabaId?: unknown; token?: unknown; phoneNumberId?: unknown; coexistence?: unknown; orgId?: string | null }, actorEmail: string) {
+  const wabaId = String(input.wabaId || "").trim();
+  const token = String(input.token || "").trim();
+  if (!/^\d{6,}$/.test(wabaId)) throw new Error("Enter the WhatsApp account ID (numbers only).");
+  if (token.length < 50) throw new Error("Paste the full system user token.");
+  const numbers = await graph<{ data?: { id: string; display_phone_number?: string; verified_name?: string }[] }>(`${wabaId}/phone_numbers`, token, {
+    query: { fields: "id,display_phone_number,verified_name" },
+  });
+  const wanted = String(input.phoneNumberId || "").trim();
+  const number = (numbers.data || []).find((n) => !wanted || n.id === wanted);
+  if (!number) throw new Error(wanted ? "That phone number ID is not in this WhatsApp account." : "No phone number is in this WhatsApp account yet.");
+  await graph(`${wabaId}/subscribed_apps`, token, { method: "POST" });
+  const data = {
+    orgId: input.orgId ?? null,
+    wabaId,
+    displayPhone: number.display_phone_number || "",
+    verifiedName: number.verified_name || "",
+    coexistence: input.coexistence === "1" || input.coexistence === "on" || input.coexistence === true,
+    encryptedToken: encrypt(token),
+    status: "CONNECTED",
+    lastError: "",
+    connectedBy: actorEmail,
+  };
+  const row = await prisma.whatsAppConnection.upsert({ where: { phoneNumberId: number.id }, create: { ...data, phoneNumberId: number.id }, update: data });
+  await prisma.saasAuditEvent.create({ data: { actorEmail, action: "WHATSAPP_CONNECTED", entityType: "WHATSAPP", entityId: row.id, detail: `${row.displayPhone || number.id} · manual token` } });
+  return row;
+}
+
+type TemplateDef = { name: string; hi: string; en: string; example: string[] };
+
+/** Anekio's standard Utility templates. Variable order is the same in both languages. */
+export const ANEKIO_TEMPLATES: TemplateDef[] = [
+  {
+    name: "fee_due_reminder",
+    hi: "नमस्ते {{1}} जी,\n{{2}} की ओर से सूचना: {{3}} ({{4}}) की {{5}} तक की फीस ₹{{6}} बकाया है।\nभुगतान की जानकारी: {{7}}\nकृपया समय पर जमा करें। धन्यवाद।",
+    en: "Dear {{1}},\nThis is a reminder from {{2}}: fees of ₹{{6}} for {{3}} ({{4}}) are due up to {{5}}.\nPayment details: {{7}}\nPlease pay on time. Thank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "Aarav Kumar", "LKG-A", "November 2026", "1500", "https://app.anekio.com/pay/abc123"],
+  },
+  {
+    name: "fee_due_reminder_upi",
+    hi: "नमस्ते {{1}} जी,\n{{2}} की ओर से सूचना: {{3}} ({{4}}) की {{5}} तक की फीस ₹{{6}} बकाया है।\nUPI से भुगतान करें: {{7}}\nभुगतान के बाद स्क्रीनशॉट स्कूल को भेजें। धन्यवाद।",
+    en: "Dear {{1}},\nThis is a reminder from {{2}}: fees of ₹{{6}} for {{3}} ({{4}}) are due up to {{5}}.\nPay by UPI: {{7}}\nAfter paying, please send the screenshot to the school. Thank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "Aarav Kumar", "LKG-A", "November 2026", "1500", "srkschool@sbi"],
+  },
+  {
+    name: "fee_overdue_reminder",
+    hi: "नमस्ते {{1}} जी,\n{{2}} की ओर से सूचना: {{3}} ({{4}}) की फीस ₹{{5}} की अंतिम तिथि {{6}} निकल चुकी है।\nभुगतान की जानकारी: {{7}}\nकृपया जल्द जमा करें। धन्यवाद।",
+    en: "Dear {{1}},\nThis is a reminder from {{2}}: fees of ₹{{5}} for {{3}} ({{4}}) were due on {{6}} and are still unpaid.\nPayment details: {{7}}\nPlease pay at the earliest. Thank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "Aarav Kumar", "LKG-A", "1500", "10 December 2026", "https://app.anekio.com/pay/abc123"],
+  },
+  {
+    name: "fee_payment_received",
+    hi: "नमस्ते {{1}} जी,\n{{2}} को {{3}} की फीस ₹{{4}} प्राप्त हुई। रसीद नंबर: {{5}}\nरसीद देखें: {{6}}\nधन्यवाद।",
+    en: "Dear {{1}},\n{{2}} has received ₹{{4}} towards the fees of {{3}}. Receipt no: {{5}}\nView receipt: {{6}}\nThank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "Aarav Kumar", "1500", "RCPT/26-27/00001", "https://app.anekio.com/receipt/abc123"],
+  },
+  {
+    name: "student_absent_alert",
+    hi: "नमस्ते {{1}} जी,\n{{2}} की ओर से सूचना: आज {{3}} को {{4}} ({{5}}) स्कूल में अनुपस्थित है।\nकोई जानकारी हो तो स्कूल से संपर्क करें: {{6}}\nधन्यवाद।",
+    en: "Dear {{1}},\nThis is a message from {{2}}: {{4}} ({{5}}) is absent from school today, {{3}}.\nFor any information, please contact the school: {{6}}\nThank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "29 November 2026", "Aarav Kumar", "LKG-A", "9876543210"],
+  },
+  {
+    name: "subscription_renewal_reminder",
+    hi: "नमस्ते {{1}} जी,\n{{2}} का Anekio प्लान {{3}} को समाप्त हो रहा है।\nबिना रुकावट जारी रखने के लिए यहाँ रिन्यू करें: {{4}}\n– टीम Anekio",
+    en: "Dear {{1}},\nThe Anekio plan for {{2}} ends on {{3}}.\nTo continue without interruption, please renew here: {{4}}\n– Team Anekio",
+    example: ["Sandip Kumar", "Sri Ramakrishna School", "31 December 2026", "https://anekio.com/pay/abc123"],
+  },
+];
+
+/** Create every Anekio template in both languages on the connected account; existing ones are skipped. */
+export async function submitAnekioTemplates(connectionId: string) {
+  const row = await prisma.whatsAppConnection.findUnique({ where: { id: connectionId } });
+  if (!row) throw new Error("Connect a number first.");
+  const token = decrypt(row.encryptedToken);
+  const existing = await graph<{ data?: { name: string; language: string }[] }>(`${row.wabaId}/message_templates`, token, { query: { fields: "name,language", limit: "200" } });
+  const have = new Set((existing.data || []).map((t) => `${t.name}:${t.language}`));
+  const results: { template: string; language: string; result: string }[] = [];
+  for (const t of ANEKIO_TEMPLATES) {
+    for (const [language, text] of [["hi", t.hi], ["en", t.en]] as const) {
+      if (have.has(`${t.name}:${language}`)) {
+        results.push({ template: t.name, language, result: "already there" });
+        continue;
+      }
+      try {
+        const body = await graph<{ status?: string }>(`${row.wabaId}/message_templates`, token, {
+          method: "POST",
+          body: { name: t.name, language, category: "UTILITY", components: [{ type: "BODY", text, example: { body_text: [t.example] } }] },
+        });
+        results.push({ template: t.name, language, result: body.status || "submitted" });
+      } catch (e) {
+        results.push({ template: t.name, language, result: `error: ${e instanceof Error ? e.message : "failed"}` });
+      }
+    }
+  }
+  return results;
+}
