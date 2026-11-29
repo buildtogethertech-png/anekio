@@ -217,8 +217,9 @@ model User {
   studentFieldValuesUpdated StudentFieldValue[] @relation("StudentFieldValueUpdatedBy")
   staffFieldValuesCreated   StaffFieldValue[]   @relation("StaffFieldValueCreatedBy")
   staffFieldValuesUpdated   StaffFieldValue[]   @relation("StaffFieldValueUpdatedBy")
-  salaryRevisionsCreated SalaryRevision[] @relation("SalaryRevisionCreatedBy")
-  salaryRevisionsUpdated SalaryRevision[] @relation("SalaryRevisionUpdatedBy")
+  salaryRevisionsCreated    SalaryRevision[]    @relation("SalaryRevisionCreatedBy")
+  salaryRevisionsUpdated    SalaryRevision[]    @relation("SalaryRevisionUpdatedBy")
+
   @@unique([orgId, email])
   @@unique([orgId, phone])
   @@index([orgId])
@@ -316,7 +317,8 @@ model Teacher {
   esic            String            @default("")
   /// The school's own onboarding-form fields, one row each (filterable). onboardingDataJson keeps a copy for now.
   fieldValues     StaffFieldValue[]
-  salaryRevisions       SalaryRevision[]
+  salaryRevisions SalaryRevision[]
+
   @@unique([orgId, employeeId])
 }
 
@@ -333,12 +335,12 @@ model TeacherSkill {
 }
 
 model TeacherClass {
-  id        String  @id @default(cuid())
-  orgId     String?
-  teacherId String
-  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
-  classId   String
-  class     Class   @relation(fields: [classId], references: [id], onDelete: Cascade)
+  id           String  @id @default(cuid())
+  orgId        String?
+  teacherId    String
+  teacher      Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  classId      String
+  class        Class   @relation(fields: [classId], references: [id], onDelete: Cascade)
   /// True when this teacher is class teacher of this class. A teacher can be class teacher of several
   /// classes, and a class can have several class teachers.
   classTeacher Boolean @default(false)
@@ -347,16 +349,17 @@ model TeacherClass {
 }
 
 model Parent {
-  id       String    @id @default(cuid())
-  orgId    String?
-  userId   String    @unique
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  phone    String?
-  address  String    @default("")
-  city     String    @default("")
-  state    String    @default("")
-  pincode  String    @default("")
-  students Student[]
+  id          String       @id @default(cuid())
+  orgId       String?
+  userId      String       @unique
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  phone       String?
+  address     String       @default("")
+  city        String       @default("")
+  state       String       @default("")
+  pincode     String       @default("")
+  students    Student[]
+  feeReceipts FeeReceipt[]
 }
 
 model Class {
@@ -378,7 +381,7 @@ model Class {
   teacherSkills     TeacherSkill[]
   attendanceCovers  ClassAttendanceCover[]
   /// Activities this class has in a week, JSON [{ "name": "Games", "perWeek": 2 }]. Never part of exams.
-  activityPlan      String                 @default("[]")
+  activityPlan      String                   @default("[]")
   whatsappGroupUrl  String                   @default("")
   noticeLinks       NoticeClass[]
 
@@ -387,63 +390,64 @@ model Class {
 }
 
 model Student {
-  id                  String                   @id @default(cuid())
-  orgId               String?
-  userId              String?                  @unique
-  user                User?                    @relation(fields: [userId], references: [id])
+  id                 String                   @id @default(cuid())
+  orgId              String?
+  userId             String?                  @unique
+  user               User?                    @relation(fields: [userId], references: [id])
   /// Optional: a school may admit a student before it has a parent mobile. No parent means no parent login yet.
-  parentId            String?
-  parent              Parent?                  @relation(fields: [parentId], references: [id])
-  classId             String
-  class               Class                    @relation(fields: [classId], references: [id])
-  admissionNo         String
-  name                String
-  dateOfBirth         DateTime?
-  interests           StudentInterest[]
-  attendance          Attendance[]
-  examResults         ExamResult[]
-  papers              ExamPaper[]
-  contestEntries      ContestEntry[]
-  examAudits          ExamResultAudit[]
-  grants              Grant[]
-  feeInvoices         FeeInvoice[]
-  feeReceipts         FeeReceipt[]
-  feeAddOns           StudentFeeAddOn[]
-  applications        Application[]
-  leaveRequests       LeaveRequest[]
-  notices             Notice[]
-  payToken            String?                  @unique
-  billingStartPeriod  String                   @default("")
+  parentId           String?
+  parent             Parent?                  @relation(fields: [parentId], references: [id])
+  classId            String
+  class              Class                    @relation(fields: [classId], references: [id])
+  admissionNo        String
+  name               String
+  dateOfBirth        DateTime?
+  interests          StudentInterest[]
+  attendance         Attendance[]
+  examResults        ExamResult[]
+  papers             ExamPaper[]
+  contestEntries     ContestEntry[]
+  examAudits         ExamResultAudit[]
+  grants             Grant[]
+  feeInvoices        FeeInvoice[]
+  feeReceipts        FeeReceipt[]
+  feeAddOns          StudentFeeAddOn[]
+  applications       Application[]
+  leaveRequests      LeaveRequest[]
+  notices            Notice[]
+  payToken           String?                  @unique
+  billingStartPeriod String                   @default("")
   /// Values for the school's custom admission-form fields (custom_* ids), as JSON.
-  admissionDataJson   String                   @default("{}")
+  admissionDataJson  String                   @default("{}")
   /// The enquiry this student was admitted from (one student per enquiry).
-  admissionLeadId     String?                  @unique
-  enrollments         StudentClassEnrollment[]
+  admissionLeadId    String?                  @unique
+  enrollments        StudentClassEnrollment[]
   /// Set when the student left the school or passed out (YYYY-MM-DD). Such students are hidden from
   /// day-to-day lists; their history (fees, marks, attendance, enrollments) stays.
-  leftOn              String?
+  leftOn             String?
   /// "Passed out 2026-27", "Left school", "TC issued" …
-  leftReason          String                   @default("")
+  leftReason         String                   @default("")
   /// Admitted for next year (the year being prepared). Until that year starts the student waits in a hidden
   /// "Joining next year" class, so they are not in this year's registers, fee runs or promotion.
-  joinsSessionId      String?
+  joinsSessionId     String?
   /// The class they start in when that year begins.
-  joinsClassId        String?
+  joinsClassId       String?
   /// When the student was admitted (set from now on; older students have none).
-  admittedAt          DateTime?
+  admittedAt         DateTime?
 
   /// Core profile fields (same in every school). Filled from the admission form's quick-add fields too.
-  gender          String              @default("")
-  bloodGroup      String              @default("")
-  category        String              @default("")
-  motherTongue    String              @default("")
-  apaarId         String              @default("")
+  gender       String              @default("")
+  bloodGroup   String              @default("")
+  category     String              @default("")
+  motherTongue String              @default("")
+  apaarId      String              @default("")
   /// Home address from the admission form (the family's address also lives on Parent).
-  homeAddress     String              @default("")
+  homeAddress  String              @default("")
   /// Stored path of the student's photo (the admission form's photo upload). ID cards read it.
-  photoPath       String              @default("")
+  photoPath    String              @default("")
   /// The school's own admission-form fields, one row each (filterable). admissionDataJson keeps a copy for now.
-  fieldValues     StudentFieldValue[]
+  fieldValues  StudentFieldValue[]
+
   @@unique([orgId, admissionNo])
 }
 
@@ -782,27 +786,27 @@ model FeeLine {
 }
 
 model FeeInvoice {
-  id                String        @id @default(cuid())
-  orgId             String?
-  org               SaasOrg?      @relation(fields: [orgId], references: [id], onDelete: SetNull)
-  studentId         String
-  student           Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  classId           String?
-  class             Class?        @relation(fields: [classId], references: [id])
-  templateId        String?
-  template          FeeTemplate?  @relation(fields: [templateId], references: [id])
-  period            String        @default("")
-  kind              String        @default("RECURRING")
-  generatedThrough  String        @default("")
-  title             String
-  amount            Int
-  linesJson         String        @default("[]")
-  metadataJson      String        @default("{}")
-  dueDate           DateTime
-  shareToken        String?       @unique
-  status            InvoiceStatus @default(DUE)
-  payments          Payment[]
-  reminders         FeeReminder[]
+  id               String        @id @default(cuid())
+  orgId            String?
+  org              SaasOrg?      @relation(fields: [orgId], references: [id], onDelete: SetNull)
+  studentId        String
+  student          Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  classId          String?
+  class            Class?        @relation(fields: [classId], references: [id])
+  templateId       String?
+  template         FeeTemplate?  @relation(fields: [templateId], references: [id])
+  period           String        @default("")
+  kind             String        @default("RECURRING")
+  generatedThrough String        @default("")
+  title            String
+  amount           Int
+  linesJson        String        @default("[]")
+  metadataJson     String        @default("{}")
+  dueDate          DateTime
+  shareToken       String?       @unique
+  status           InvoiceStatus @default(DUE)
+  payments         Payment[]
+  reminders        FeeReminder[]
 
   @@unique([studentId, period])
   @@index([orgId])
@@ -940,29 +944,34 @@ model Payment {
 
 /// Money received once from a parent. Its Payment rows say which invoices it paid.
 model FeeReceipt {
-  id            String        @id @default(cuid())
-  orgId         String?
-  studentId     String
-  student       Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  id           String        @id @default(cuid())
+  orgId        String?
+  studentId    String
+  student      Student       @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  /// Set when one payment covered several children of this parent (one receipt for all of them).
+  /// studentId is then the first child; the allocations say which child's invoices it paid.
+  parentId     String?
+  parent       Parent?       @relation(fields: [parentId], references: [id], onDelete: SetNull)
   /// RCPT/26-27/00042: numbered in order per school and financial year (April to March).
-  receiptNo     String
-  amount        Int
-  method        PaymentMethod @default(CASH)
+  receiptNo    String
+  amount       Int
+  method       PaymentMethod @default(CASH)
   /// UTR / cheque number / gateway payment id.
-  reference     String?
-  proofPath     String?
-  notes         String?
-  paidAt        DateTime      @default(now())
-  shareToken    String        @unique
+  reference    String?
+  proofPath    String?
+  notes        String?
+  paidAt       DateTime      @default(now())
+  shareToken   String        @unique
   /// ACTIVE or CANCELLED. A cancelled receipt keeps its number; its Payment rows are removed.
-  status        String        @default("ACTIVE")
-  cancelReason  String?
-  cancelledAt   DateTime?
-  createdAt     DateTime      @default(now())
-  allocations   Payment[]
+  status       String        @default("ACTIVE")
+  cancelReason String?
+  cancelledAt  DateTime?
+  createdAt    DateTime      @default(now())
+  allocations  Payment[]
 
   @@unique([orgId, receiptNo])
   @@index([studentId])
+  @@index([parentId])
   @@index([reference])
 }
 
@@ -1007,20 +1016,20 @@ model Application {
 
 /// Mobile app update rules per platform (id "android" / "ios"), edited in the Anekio admin console.
 model AppVersionConfig {
-  id          String   @id
+  id           String   @id
   /// Builds below this number are blocked until the user updates from the store. 0 = off.
-  minBuild    Int      @default(0)
+  minBuild     Int      @default(0)
   /// Builds below this number see a dismissible "new version" banner. 0 = off.
-  latestBuild Int      @default(0)
-  message     String   @default("")
+  latestBuild  Int      @default(0)
+  message      String   @default("")
   /// Up to 3 short "What's new" lines, one per line. Empty = section hidden.
-  whatsNew    String   @default("")
+  whatsNew     String   @default("")
   /// Phone for "Need help?" on the update screen (WhatsApp / call). Empty = link hidden.
-  supportPhone String  @default("")
-  storeUrl    String   @default("")
-  updatedBy   String   @default("")
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  supportPhone String   @default("")
+  storeUrl     String   @default("")
+  updatedBy    String   @default("")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 }
 
 model PlatformConfig {
@@ -1029,8 +1038,8 @@ model PlatformConfig {
   admissionFormJson       String   @default("[]")
   websiteFormJson         String   @default("[]")
   staffOnboardingFormJson String   @default("[]")
-  createdAt         DateTime @default(now())
-  updatedAt         DateTime @updatedAt
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
 }
 
 model SchoolConfig {
@@ -1113,7 +1122,7 @@ model SchoolConfig {
   /// Next admission serial is at least this (paper register ran ahead). 0 = none.
   admissionNoFloor        Int                       @default(0)
   payrollJson             String                    @default("{\"presentCredit\":1,\"absentCredit\":0,\"paidLeaveCredit\":1,\"unpaidLeaveCredit\":0,\"halfDayCredit\":0.5,\"lateCredit\":1}")
-  feeCatalogJson           String                    @default("{\"items\":[],\"late\":{\"enabled\":false,\"amount\":0,\"graceDays\":0}}")
+  feeCatalogJson          String                    @default("{\"items\":[],\"late\":{\"enabled\":false,\"amount\":0,\"graceDays\":0}}")
   /// How staff attendance is taken: {"qr":true,"location":false,"lat":..,"lng":..,"radiusM":150}. "" = QR only.
   staffAttendanceJson     String                    @default("")
   documentTemplates       DocumentTemplate[]
@@ -1124,23 +1133,23 @@ model SchoolConfig {
 }
 
 model AdmissionLead {
-  id               String               @id @default(cuid())
-  orgId            String?
-  studentName      String
-  guardianName     String
-  phone            String
-  email            String               @default("")
-  classWanted      String
-  billingStartPeriod String             @default("")
-  message          String               @default("")
-  customFieldsJson String               @default("{}")
-  source           String               @default("school_website")
-  status           String               @default("NEW")
-  followUpAt       String               @default("")
-  notes            String               @default("")
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
-  events           AdmissionLeadEvent[]
+  id                 String               @id @default(cuid())
+  orgId              String?
+  studentName        String
+  guardianName       String
+  phone              String
+  email              String               @default("")
+  classWanted        String
+  billingStartPeriod String               @default("")
+  message            String               @default("")
+  customFieldsJson   String               @default("{}")
+  source             String               @default("school_website")
+  status             String               @default("NEW")
+  followUpAt         String               @default("")
+  notes              String               @default("")
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+  events             AdmissionLeadEvent[]
 }
 
 model AdmissionLeadEvent {
@@ -1362,29 +1371,29 @@ model LeaveRequest {
 /// A one-day change to the weekly timetable (substitute, free period, or a period still needing cover).
 /// The weekly TimetableSlot stays as it is; on `date` this row wins.
 model SubstituteAssignment {
-  id             String        @id @default(cuid())
-  orgId          String?
+  id              String        @id @default(cuid())
+  orgId           String?
   /// Set when the change comes from an approved leave.
-  leaveRequestId String?
-  leaveRequest   LeaveRequest? @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
-  date           String
-  slotId         String
-  slot           TimetableSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  leaveRequestId  String?
+  leaveRequest    LeaveRequest? @relation(fields: [leaveRequestId], references: [id], onDelete: Cascade)
+  date            String
+  slotId          String
+  slot            TimetableSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
   /// Who takes the period that day. Empty when status is FREE or OPEN.
-  substituteId   String?
-  substitute     Teacher?      @relation("SubstituteTeacher", fields: [substituteId], references: [id], onDelete: Cascade)
+  substituteId    String?
+  substitute      Teacher?      @relation("SubstituteTeacher", fields: [substituteId], references: [id], onDelete: Cascade)
   /// COVERED = someone takes it · FREE = no lesson that day · OPEN = teacher out, nobody assigned yet.
-  status         String        @default("COVERED")
+  status          String        @default("COVERED")
   /// LEAVE | ABSENT | DUTY | OTHER
-  reason         String        @default("LEAVE")
+  reason          String        @default("LEAVE")
   /// Subject taught that day, when different from the weekly slot.
-  subjectId      String?
+  subjectId       String?
   /// Who was meant to teach (weekly teacher at the time of the change).
   absentTeacherId String?
-  note           String        @default("")
-  assignedById   String
-  assignedBy     User          @relation("CoverAssignedBy", fields: [assignedById], references: [id])
-  createdAt      DateTime      @default(now())
+  note            String        @default("")
+  assignedById    String
+  assignedBy      User          @relation("CoverAssignedBy", fields: [assignedById], references: [id])
+  createdAt       DateTime      @default(now())
 
   @@unique([date, slotId])
   @@index([leaveRequestId])
@@ -1417,18 +1426,18 @@ model ClassAttendanceCover {
 /// Teachers' school-day phone log (Settings → HR & Payroll → Teacher phones): day start, breaks with
 /// their reason, back to focus, guard turned off, day end. Sent by the teacher's Android app.
 model StaffPhoneEvent {
-  id         String   @id @default(cuid())
-  orgId      String?
-  userId     String
+  id        String   @id @default(cuid())
+  orgId     String?
+  userId    String
   /// The school date (YYYY-MM-DD) of the event.
-  date       String
+  date      String
   /// start | break | resume | class_started | guard_off | end | auto_end
-  type       String
-  at         DateTime
-  reason     String   @default("")
+  type      String
+  at        DateTime
+  reason    String   @default("")
   /// Id the phone gave the event, so a resend is not stored twice.
-  clientId   String
-  createdAt  DateTime @default(now())
+  clientId  String
+  createdAt DateTime @default(now())
 
   @@unique([userId, clientId])
   @@index([date])
@@ -1466,28 +1475,28 @@ model SchoolSession {
 }
 
 model StaffMember {
-  id            String         @id @default(cuid())
-  orgId         String?
-  name          String
-  title         String
-  phone         String         @default("")
-  employeeId    String
-  joinedOn      String         @default("2026-04-01")
-  address       String         @default("")
-  city          String         @default("")
-  state         String         @default("")
-  pincode       String         @default("")
-  monthlySalary Int            @default(25000)
+  id                 String         @id @default(cuid())
+  orgId              String?
+  name               String
+  title              String
+  phone              String         @default("")
+  employeeId         String
+  joinedOn           String         @default("2026-04-01")
+  address            String         @default("")
+  city               String         @default("")
+  state              String         @default("")
+  pincode            String         @default("")
+  monthlySalary      Int            @default(25000)
   /// Answers to the school's staff onboarding form (custom fields + uploaded file paths).
-  onboardingDataJson String     @default("{}")
-  kind          StaffKind      @default(SUPPORT)
-  roleId        String?
-  role          Role?          @relation(fields: [roleId], references: [id], onDelete: SetNull)
-  userId        String?        @unique
-  user          User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
-  archivedAt    DateTime?
-  days          StaffDay[]
-  leaveRequests LeaveRequest[]
+  onboardingDataJson String         @default("{}")
+  kind               StaffKind      @default(SUPPORT)
+  roleId             String?
+  role               Role?          @relation(fields: [roleId], references: [id], onDelete: SetNull)
+  userId             String?        @unique
+  user               User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  archivedAt         DateTime?
+  days               StaffDay[]
+  leaveRequests      LeaveRequest[]
 
   /// Core profile fields (same in every school). Filled from the onboarding form's quick-add fields too.
   gender          String            @default("")
@@ -1502,7 +1511,8 @@ model StaffMember {
   /// The school's own onboarding-form fields, one row each (filterable). onboardingDataJson keeps a copy for now.
   qualification   String            @default("")
   fieldValues     StaffFieldValue[]
-  salaryRevisions       SalaryRevision[]
+  salaryRevisions SalaryRevision[]
+
   @@unique([orgId, employeeId])
 }
 
@@ -1774,26 +1784,26 @@ model SaasSupportTicket {
 }
 
 model SaasPayment {
-  id        String       @id @default(cuid())
-  orgId     String
-  org       SaasOrg      @relation(fields: [orgId], references: [id], onDelete: Cascade)
-  invoiceId String?
-  invoice   SaasInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
-  amount    Int
-  currency  String       @default("INR")
-  provider  String       @default("RAZORPAY")
-  orderId   String?
-  paymentId String?
-  status    String       @default("CREATED")
-  notes     String       @default("")
+  id           String       @id @default(cuid())
+  orgId        String
+  org          SaasOrg      @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  invoiceId    String?
+  invoice      SaasInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+  amount       Int
+  currency     String       @default("INR")
+  provider     String       @default("RAZORPAY")
+  orderId      String?
+  paymentId    String?
+  status       String       @default("CREATED")
+  notes        String       @default("")
   /// Checkout details: coupon used and students priced, for audit and coupon counting.
-  couponCode   String    @default("")
+  couponCode   String       @default("")
   studentCount Int?
   /// One-time add-ons in this payment ([{ id, name, amount, qty }]) and their total, which is not part of the plan price.
-  addonsJson   String    @default("[]")
-  addonsTotal  Int       @default(0)
-  createdAt DateTime     @default(now())
-  paidAt    DateTime?
+  addonsJson   String       @default("[]")
+  addonsTotal  Int          @default(0)
+  createdAt    DateTime     @default(now())
+  paidAt       DateTime?
 
   @@index([orgId])
   @@index([invoiceId])
@@ -1844,19 +1854,19 @@ model SaasAuditEvent {
 }
 
 model SaasSitePricing {
-  id            String   @id @default("anekio")
-  planName      String   @default("Launch")
-  listPrice     Int      @default(29999)
-  discountOn    Boolean  @default(true)
-  discountType  String   @default("AMOUNT")
-  discountValue Int      @default(15000)
-  offerLabel    String   @default("Early bird")
-  billingPeriod String   @default("year")
-  trialDays     Int      @default(7)
+  id                String   @id @default("anekio")
+  planName          String   @default("Launch")
+  listPrice         Int      @default(29999)
+  discountOn        Boolean  @default(true)
+  discountType      String   @default("AMOUNT")
+  discountValue     Int      @default(15000)
+  offerLabel        String   @default("Early bird")
+  billingPeriod     String   @default("year")
+  trialDays         Int      @default(7)
   /// Per-student pricing: max(minimumYearly, students x perStudentMonthly x 12) per year.
-  perStudentMonthly Int  @default(5)
-  minimumYearly     Int  @default(12000)
-  updatedAt     DateTime @updatedAt
+  perStudentMonthly Int      @default(5)
+  minimumYearly     Int      @default(12000)
+  updatedAt         DateTime @updatedAt
 }
 
 /// Sellable Anekio plans (admin → Pricing). A plan sets the price and how long a payment keeps the school active.
@@ -2004,7 +2014,7 @@ model InboxThread {
   parentUserId  String
   /// OFFICE | CLASS_TEACHER | TEACHER
   target        String         @default("OFFICE")
-  topic         String   @default("")
+  topic         String         @default("")
   subject       String
   /// OPEN | WAITING | CLOSED
   status        String         @default("OPEN")

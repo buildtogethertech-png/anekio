@@ -152,12 +152,18 @@ export async function feeReceiptPdfByToken(token: string) {
   const receipt = await prisma.feeReceipt.findUnique({
     where: { shareToken: String(token || "").replace(/\.pdf$/i, "") },
     include: {
-      allocations: { include: { invoice: { include: { payments: true } } }, orderBy: { paidAt: "asc" } },
+      allocations: { include: { invoice: { include: { payments: true, student: { include: { class: true } } } } }, orderBy: { paidAt: "asc" } },
       student: { include: { class: true, parent: { include: { user: true } } } },
+      parent: { include: { user: true } },
     },
   });
   if (!receipt) return null;
   const student = receipt.student;
+  // One payment for several children: list each child, and their months under their name.
+  const children = [...new Map(receipt.allocations.map((a) => [a.invoice.studentId, a.invoice.student])).values()];
+  const family = children.length > 1;
+  const classOf = (s: { admissionNo: string; class: { name: string; section: string } | null }) =>
+    [s.class ? [s.class.name, s.class.section].filter(Boolean).join("-") : "", s.admissionNo ? `Adm. ${s.admissionNo}` : ""].filter(Boolean).join(" | ");
   const cancelled = receipt.status === "CANCELLED";
   const orgId = receipt.orgId || student.orgId;
   const config = (orgId ? await prisma.schoolConfig.findFirst({ where: { orgId } }) : null) || (await prisma.schoolConfig.findUnique({ where: { id: "school" } }));
@@ -186,10 +192,16 @@ export async function feeReceiptPdfByToken(token: string) {
   rect(c, MARGIN, y - 86, colW, 86, { stroke: LINE });
   rect(c, MARGIN + colW + 14, y - 86, colW, 86, { stroke: LINE });
   text(c, "RECEIVED FROM", MARGIN + 10, y - 18, 8.5, { bold: true, color: MUTED });
-  text(c, student.name, MARGIN + 10, y - 36, 13, { bold: true, maxWidth: colW - 20 });
-  text(c, [student.class ? [student.class.name, student.class.section].filter(Boolean).join("-") : "", student.admissionNo ? `Adm. ${student.admissionNo}` : ""].filter(Boolean).join(" | "), MARGIN + 10, y - 52, 8.5, { color: MUTED, maxWidth: colW - 20 });
-  const parentName = student.parent?.user?.name || "";
-  if (parentName) text(c, `Parent: ${parentName}`, MARGIN + 10, y - 66, 8.5, { color: MUTED, maxWidth: colW - 20 });
+  if (family) {
+    text(c, receipt.parent?.user?.name || student.parent?.user?.name || "Parent", MARGIN + 10, y - 36, 13, { bold: true, maxWidth: colW - 20 });
+    text(c, `For ${children.length} children:`, MARGIN + 10, y - 52, 8.5, { color: MUTED, maxWidth: colW - 20 });
+    text(c, children.map((s) => `${s.name} (${s.class ? [s.class.name, s.class.section].filter(Boolean).join("-") : ""})`).join(", "), MARGIN + 10, y - 66, 8.5, { color: INK, maxWidth: colW - 20 });
+  } else {
+    text(c, student.name, MARGIN + 10, y - 36, 13, { bold: true, maxWidth: colW - 20 });
+    text(c, classOf(student), MARGIN + 10, y - 52, 8.5, { color: MUTED, maxWidth: colW - 20 });
+    const parentName = student.parent?.user?.name || "";
+    if (parentName) text(c, `Parent: ${parentName}`, MARGIN + 10, y - 66, 8.5, { color: MUTED, maxWidth: colW - 20 });
+  }
   text(c, "PAYMENT", MARGIN + colW + 24, y - 18, 8.5, { bold: true, color: MUTED });
   row(c, "Date", dateLabel(receipt.paidAt), MARGIN + colW + 24, y - 36, colW - 20);
   row(c, "Mode", METHOD_LABEL[String(receipt.method)] || String(receipt.method), MARGIN + colW + 24, y - 50, colW - 20);
@@ -203,9 +215,24 @@ export async function feeReceiptPdfByToken(token: string) {
   text(c, "PAID NOW", MARGIN + W - 130, y - 16, 8, { bold: true, color: MUTED, align: "right", maxWidth: 120 });
   y -= 24;
   const lines = cancelled ? [] : receipt.allocations;
-  for (const a of lines.slice(0, 24)) {
+  const rows: ({ kind: "child"; name: string; detail: string; total: number } | { kind: "line"; a: (typeof lines)[number] })[] = [];
+  for (const child of family ? children : [student]) {
+    const mine = family ? lines.filter((a) => a.invoice.studentId === child.id) : lines;
+    if (!mine.length) continue;
+    if (family) rows.push({ kind: "child", name: child.name, detail: classOf(child), total: mine.reduce((n, a) => n + a.amount, 0) });
+    for (const a of mine) rows.push({ kind: "line", a });
+  }
+  for (const r of rows.slice(0, 26)) {
+    if (r.kind === "child") {
+      rect(c, MARGIN, y - 20, W, 20, { fill: SOFT, stroke: LINE });
+      text(c, `${r.name}${r.detail ? `  ·  ${r.detail}` : ""}`, MARGIN + 10, y - 13.5, 9, { bold: true, color: BLUE, maxWidth: W - 160 });
+      text(c, money(r.total), MARGIN + W - 130, y - 13.5, 9, { bold: true, color: BLUE, align: "right", maxWidth: 120 });
+      y -= 20;
+      continue;
+    }
+    const a = r.a;
     rect(c, MARGIN, y - 20, W, 20, { stroke: LINE });
-    text(c, a.invoice.title, MARGIN + 10, y - 13.5, 9, { bold: true, color: INK, maxWidth: W - 280 });
+    text(c, `${family ? "   " : ""}${a.invoice.title}`, MARGIN + 10, y - 13.5, 9, { bold: !family, color: INK, maxWidth: W - 280 });
     text(c, money(a.invoice.amount), MARGIN + W - 250, y - 13.5, 9, { color: MUTED, align: "right", maxWidth: 110 });
     text(c, money(a.amount), MARGIN + W - 130, y - 13.5, 9, { bold: true, color: INK, align: "right", maxWidth: 120 });
     y -= 20;
@@ -237,6 +264,6 @@ export async function feeReceiptPdfByToken(token: string) {
   text(c, school.signatory || "Authorised signatory", MARGIN + W - 130, 70, 8.5, { bold: true, align: "center", maxWidth: 130 });
   text(c, "This is a computer generated receipt and does not need a signature.", MARGIN, 40, 8, { color: MUTED });
 
-  const safe = cleanText(`${receiptNo}-${student.name}`).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-");
+  const safe = cleanText(`${receiptNo}-${family ? receipt.parent?.user?.name || "family" : student.name}`).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/-+/g, "-");
   return { filename: `Receipt-${safe}.pdf`, receiptNo, buffer: makePdf(c.join("\n")) };
 }

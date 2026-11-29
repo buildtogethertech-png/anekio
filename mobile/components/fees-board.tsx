@@ -4,7 +4,7 @@ import { FlatList, Linking, Modal as RnModal, Platform, Pressable, ScrollView, T
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { GeneratePayment, payLinkText, payRangeLabel, whatsAppDigits } from "./generate-payment";
+import { GeneratePayment, payLinkText, siblingsOf, payRangeLabel, whatsAppDigits } from "./generate-payment";
 import { FilterBar, type FilterConfig, type FilterValues } from "./filter";
 import { BackLink, Button, Card, Field, Input, Modal, Switch, Toast, useToast } from "./ui";
 import { DateField, MonthField } from "./date-field";
@@ -2892,6 +2892,7 @@ export function FeesBoard() {
         <GeneratePayment
           open={Boolean(payDueStudent)}
           student={payDueStudent}
+          siblings={siblingsOf(payDueStudent, people)}
           title={payDueStudent ? `Payment · ${payDueStudent.name}` : undefined}
           startMethod={payStartMethod}
           onClose={() => setPayDueStudentId("")}
@@ -2995,6 +2996,7 @@ export function FeesBoard() {
       <GeneratePayment
         open={Boolean(payDueStudent)}
         student={payDueStudent}
+        siblings={siblingsOf(payDueStudent, people)}
         title={payDueStudent ? `Payment · ${payDueStudent.name}` : undefined}
         startMethod={payStartMethod}
         onClose={() => setPayDueStudentId("")}

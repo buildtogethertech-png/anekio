@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import { act } from "../lib/mutate";
 import { useRecord } from "../lib/record";
 import { useSession } from "../lib/session";
-import { GeneratePayment } from "./generate-payment";
+import { GeneratePayment, siblingsOf } from "./generate-payment";
 import { Select } from "./form";
 import { Badge, Button, Card, Chip, Empty, Field, Input, Modal, PageHeader, Toast, useToast } from "./ui";
 import { studentMetaLine } from "../lib/student-label";
@@ -740,6 +740,7 @@ export function FeeRegister() {
       <GeneratePayment
         open={Boolean(pay)}
         student={pay}
+        siblings={siblingsOf(pay, people)}
         title={pay ? `Payment · ${pay.name}` : undefined}
         onClose={() => setPayStudentId(null)}
         onDone={async (message) => {

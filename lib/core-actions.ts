@@ -3394,6 +3394,8 @@ export async function collectPartialFeesCore(
     notes?: string;
     proofPath?: string;
     collectedBy?: string;
+    /** Siblings paid together: their parent. One receipt for all the children's months. */
+    parentId?: string;
   }
 ) {
   need(user, "fees.collect");
@@ -3418,6 +3420,7 @@ export async function collectPartialFeesCore(
     reference,
     proofPath: feeProofPath(input.proofPath),
     notes: paymentAuditNote(user, input),
+    parentId: String(input.parentId || "") || null,
   });
   if (duplicate) throw new Error(`This UTR / reference is already on receipt ${receipt.receiptNo}`);
   return {

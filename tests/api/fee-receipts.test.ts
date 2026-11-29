@@ -177,6 +177,73 @@ describe.sequential("fee receipts", () => {
       expect.objectContaining({ receiptNo: res.body.receiptNo, amountValue: 500, receiptTotal: 8500, receiptUrl: expect.stringContaining(`/pay/r/${res.body.receiptToken}`) }),
     ]);
   });
+  async function siblingInvoices() {
+    for (const [id, name, parentId] of [["student-kabir", "Kabir Sibling", "parent-pari"], ["student-other", "Other Child", null]] as const) {
+      await prisma.student.upsert({
+        where: { id },
+        update: {},
+        create: { id, name, admissionNo: `ADM-${id}`, classId: fixture.classId, parentId },
+      });
+      await prisma.feeInvoice.deleteMany({ where: { studentId: id } });
+    }
+    await prisma.feeInvoice.create({
+      data: { id: "inv-kabir-oct", period: "2030-10", title: "October fee", amount: 1500, dueDate: new Date("2030-10-10T00:00:00Z"), studentId: "student-kabir", classId: fixture.classId, shareToken: "tok-kabir-oct" },
+    });
+    await prisma.feeInvoice.create({
+      data: { id: "inv-other-oct", period: "2030-10", title: "October fee", amount: 1500, dueDate: new Date("2030-10-10T00:00:00Z"), studentId: "student-other", classId: fixture.classId, shareToken: "tok-other-oct" },
+    });
+  }
+
+  it("gives siblings paid together one receipt", async () => {
+    await siblingInvoices();
+    const noParent = await act("collectPartialFees", { studentId: fixture.studentId, invoiceIds: ["inv-oct", "inv-kabir-oct"], method: "CASH" });
+    expect(noParent.status).toBeGreaterThanOrEqual(400);
+    const notSibling = await act("collectPartialFees", { studentId: fixture.studentId, invoiceIds: ["inv-oct", "inv-other-oct"], method: "CASH", parentId: "parent-pari" });
+    expect(notSibling.status).toBeGreaterThanOrEqual(400);
+    expect(await prisma.feeReceipt.count()).toBe(0);
+
+    const res = await act("collectPartialFees", {
+      studentId: fixture.studentId,
+      invoiceIds: ["inv-oct", "inv-kabir-oct"],
+      method: "UPI",
+      reference: "UTR-FAMILY-1",
+      parentId: "parent-pari",
+    });
+    expect(res.status).toBe(200);
+    expect(res.body.amount).toBe(3300);
+    const receipt = await prisma.feeReceipt.findUniqueOrThrow({ where: { id: res.body.receiptId }, include: { allocations: true } });
+    expect(receipt).toMatchObject({ parentId: "parent-pari", studentId: fixture.studentId, amount: 3300, receiptNo: formatReceiptNo(receiptYear(new Date()), 1) });
+    expect(receipt.allocations.map((a) => [a.invoiceId, a.amount]).sort()).toEqual([["inv-kabir-oct", 1500], ["inv-oct", 1800]]);
+    expect(await dueOf("inv-oct")).toMatchObject({ dueNow: 0, status: "PAID" });
+    expect(await dueOf("inv-kabir-oct")).toMatchObject({ dueNow: 0, status: "PAID" });
+
+    const pdf = await request(app).get(`/pay/r/${receipt.shareToken}?pdf=1`);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers["content-type"]).toContain("application/pdf");
+    expect((await request(app).get(`/pay/r/${receipt.shareToken}`)).status).toBe(200);
+
+    const again = await act("collectPartialFees", { studentId: "student-kabir", invoiceIds: ["inv-kabir-oct"], method: "UPI", reference: "UTR-FAMILY-1" });
+    expect(again.status).toBeGreaterThanOrEqual(400);
+
+    const cancelled = await act("cancelFeeReceipt", { receiptId: receipt.id, reason: "Wrong family" });
+    expect(cancelled.status).toBe(200);
+    expect(await dueOf("inv-oct")).toMatchObject({ dueNow: 1800, status: "DUE" });
+    expect(await dueOf("inv-kabir-oct")).toMatchObject({ dueNow: 1500, status: "DUE" });
+  });
+
+  it("makes one receipt for an online payment covering siblings", async () => {
+    await siblingInvoices();
+    const { settleMonthPayments } = await import("../../lib/fee-ledger");
+    const rows = await settleMonthPayments({ invoiceIds: ["inv-nov", "inv-kabir-oct"], amount: 3300, method: "RAZORPAY" as never, reference: "pay_family_1" });
+    expect(rows).toHaveLength(2);
+    const receipts = await prisma.feeReceipt.findMany();
+    expect(receipts).toHaveLength(1);
+    expect(receipts[0]).toMatchObject({ parentId: "parent-pari", amount: 3300, reference: "pay_family_1" });
+    const replay = await settleMonthPayments({ invoiceIds: ["inv-nov", "inv-kabir-oct"], amount: 3300, method: "RAZORPAY" as never, reference: "pay_family_1" });
+    expect(replay).toHaveLength(2);
+    expect(await prisma.feeReceipt.count()).toBe(1);
+  });
+
   it("gives old payments a receipt, grouping one collection into one receipt", async () => {
     const at = new Date("2026-05-02T10:00:00Z");
     await prisma.payment.createMany({
