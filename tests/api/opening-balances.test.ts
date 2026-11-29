@@ -400,7 +400,7 @@ TEST-OPENING-001,Opening Child,6-A,5000,2026-09-01,2026-09-10,2026-08,
     });
     expect(opening).toMatchObject({
       kind: "OPENING",
-      title: "Backlog invoice",
+      title: "Fees till October 2026",
       amount: 12345,
       generatedThrough: "2026-10",
       status: "DUE",
