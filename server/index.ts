@@ -112,7 +112,7 @@ import { adminInvoicePdf } from "../lib/saas-invoice-pdf";
 import { sendSaasEmailEvent } from "../lib/saas-email";
 import { createPaymentLink, createPlan, getPaymentLink, markCouponUsed, quoteForSchool, setCouponActive, setPlanActive, updateSitePricing } from "../lib/saas-pricing";
 import { createAddon, setAddonActive } from "../lib/saas-addons";
-import { connectWhatsApp, connectWhatsAppManual, disconnectWhatsApp, submitAnekioTemplates, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
+import { connectWhatsApp, connectWhatsAppManual, createWhatsAppTemplate, disconnectWhatsApp, submitAnekioTemplates, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
 import { dataDeletionHtml, privacyPolicyHtml, termsHtml } from "../lib/privacy-policy";
@@ -1378,6 +1378,10 @@ app.post(["/settings/whatsapp/:act", "/anekio-admin/settings/whatsapp/:act"], as
       const summary = `${results.length - failed.length} of ${results.length} templates sent or already there.`;
       if (failed.length) return back("error", `${summary} Failed: ${failed.slice(0, 3).map((r) => `${r.template} (${r.language}): ${r.result.slice(7)}`).join(" · ")}`);
       return back("saved", `${summary} Meta reviews them; status shows in the Templates list.`);
+    }
+    if (req.params.act === "create-template") {
+      const t = await createWhatsAppTemplate(body);
+      return back("saved", `Template ${t.name} (${t.language}) sent to Meta: ${t.status}. It shows in the Templates list.`);
     }
     if (req.params.act === "disconnect") {
       const row = await disconnectWhatsApp(String(body.id || ""), session.email);

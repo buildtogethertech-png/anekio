@@ -1417,6 +1417,15 @@ setTimeout(function(){var f=document.getElementById('wa-connect-form'),set=funct
     ${setup}${connectPanel}${manualPanel}
     <section class="panel"><div class="panel-head"><h2>Connected numbers</h2><span class="muted small">${live.length} active</span></div><div class="table-wrap"><table><thead><tr><th>Number</th><th>Used for</th><th>Where it works</th><th>Status</th><th>Updated</th><th></th></tr></thead><tbody>${connectionRows}</tbody></table></div></section>
     <section class="panel"><div class="panel-head"><h2>Templates</h2><span class="muted small">From Meta, live</span></div><div class="panel-body">${templateList}${platform ? `<form method="post" action="${action("templates")}" style="margin-top:14px">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><button class="btn" type="submit">Send Anekio's fee templates to Meta (Hindi + English)</button><span class="muted small" style="margin-left:10px">Creates the 6 standard Utility templates; ones already there are skipped.</span></form>` : ""}</div></section>
+    ${platform ? `<section class="panel"><div class="panel-head"><h2>Create a template</h2><span class="muted small">Sent to Meta for review</span></div><div class="panel-body">
+      <form method="post" action="${action("create-template")}">${csrfField(session)}<input type="hidden" name="id" value="${escapeHtml(platform.id)}"><div class="form-grid">
+        <div class="field"><label>Template name</label><input name="name" required placeholder="school_notice" pattern="[a-z0-9_]{3,60}"><span class="muted small">Lowercase, numbers and _ only.</span></div>
+        <div class="field"><label>Language</label><select name="language"><option value="en">English (en)</option><option value="hi">Hindi (hi)</option></select></div>
+        <div class="field"><label>Category</label><select name="category"><option value="UTILITY">Utility (reminders, receipts, alerts)</option><option value="MARKETING">Marketing</option></select></div>
+        <div class="field"><label>Sample values, in order</label><input name="samples" placeholder="Ramesh Kumar | Sri Ramakrishna School | School is closed tomorrow."><span class="muted small">One for each {{1}}, {{2}}…, separated by |.</span></div>
+        <div class="field full"><label>Message text</label><textarea name="body" required rows="5" placeholder="Dear {{1}},&#10;Notice from {{2}}: {{3}}&#10;Thank you."></textarea><span class="muted small">Use {{1}}, {{2}}… for values. The text cannot start or end with a variable.</span></div>
+      </div><div class="form-actions"><button class="btn primary" type="submit">Create template</button></div></form>
+    </div></section>` : ""}
     ${testPanel}
     <section class="panel"><div class="panel-head"><h2>Recent activity</h2><span class="muted small">Last 30</span></div><div class="table-wrap"><table><thead><tr><th>When</th><th>Kind</th><th>Status</th><th>Phone</th><th>Template / text</th></tr></thead><tbody>${eventRows}</tbody></table></div></section>
     ${script}`;

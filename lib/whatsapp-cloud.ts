@@ -342,3 +342,23 @@ export async function submitAnekioTemplates(connectionId: string) {
   }
   return results;
 }
+
+/** Create one template from the admin form. Body uses {{1}}, {{2}}…; samples are given in order with "|". */
+export async function createWhatsAppTemplate(input: { id?: unknown; name?: unknown; language?: unknown; category?: unknown; body?: unknown; samples?: unknown }) {
+  const row = await prisma.whatsAppConnection.findUnique({ where: { id: String(input.id || "") } });
+  if (!row) throw new Error("Connect a number first.");
+  const name = String(input.name || "").trim().toLowerCase();
+  if (!/^[a-z0-9_]{3,60}$/.test(name)) throw new Error("Template name: lowercase letters, numbers and _ only, like school_notice.");
+  const language = String(input.language || "en").trim();
+  const category = ["UTILITY", "MARKETING"].includes(String(input.category)) ? String(input.category) : "UTILITY";
+  const text = String(input.body || "").replace(/\r\n/g, "\n").trim();
+  if (!text) throw new Error("Write the message text.");
+  const count = new Set(text.match(/\{\{\d+\}\}/g) || []).size;
+  const samples = String(input.samples || "").split("|").map((v) => v.trim()).filter(Boolean);
+  if (samples.length !== count) throw new Error(`The text has ${count} variable(s); give exactly ${count} sample value(s), separated by |.`);
+  const body = await graph<{ id?: string; status?: string; category?: string }>(`${row.wabaId}/message_templates`, decrypt(row.encryptedToken), {
+    method: "POST",
+    body: { name, language, category, components: [{ type: "BODY", text, ...(count ? { example: { body_text: [samples] } } : {}) }] },
+  });
+  return { name, language, status: body.status || "PENDING", category: body.category || category };
+}
