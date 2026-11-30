@@ -2688,7 +2688,7 @@ export function SchoolBoard() {
 
             {tab === "whatsapp" && data?.school?.whatsappBeta ? (
               <View className={phone ? "" : "mt-4"}>
-                <SchoolWhatsAppCard token={token} canEdit={edit} onMessage={(text) => toast.show(text)} />
+                <SchoolWhatsAppCard token={token} canEdit={edit} schoolName={s?.name || "your school"} onMessage={(text) => toast.show(text)} />
               </View>
             ) : null}
 
