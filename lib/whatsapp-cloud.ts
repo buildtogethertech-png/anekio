@@ -71,12 +71,14 @@ async function graph<T = Record<string, unknown>>(path: string, token: string, i
 async function exchangeCode(code: string, redirectUris: string[] = []) {
   const { appId, appSecret, graphVersion } = whatsappCloudConfig();
   let lastError = "";
-  for (const redirectUri of ["", ...new Set(redirectUris.filter(Boolean))]) {
+  // null: no redirect_uri at all; "": present but empty (what Meta's own PHP SDK sends for JS SDK codes).
+  const tries: (string | null)[] = [null, "", ...new Set(redirectUris.filter(Boolean))];
+  for (const redirectUri of tries) {
     const url = new URL(`${GRAPH}/${graphVersion}/oauth/access_token`);
     url.searchParams.set("client_id", appId);
     url.searchParams.set("client_secret", appSecret);
     url.searchParams.set("code", code);
-    if (redirectUri) url.searchParams.set("redirect_uri", redirectUri);
+    if (redirectUri !== null) url.searchParams.set("redirect_uri", redirectUri);
     const res = await fetch(url);
     const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message?: string } };
     if (res.ok && body.access_token) return body.access_token;

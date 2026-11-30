@@ -132,7 +132,7 @@ describe.sequential("WhatsApp from the school's own number", () => {
     );
     expect(res.displayPhone).toBe("+91 98765 43210");
     const tries = calls.filter((c) => c.url.includes("/oauth/access_token")).map((c) => new URL(c.url).searchParams.get("redirect_uri"));
-    expect(tries).toEqual([null, "https://app.anekio.test/school?tab=whatsapp"]);
+    expect(tries).toEqual([null, "", "https://app.anekio.test/school?tab=whatsapp"]);
   });
 
   it("shows each step's state, including whether Meta has a payment method", async () => {

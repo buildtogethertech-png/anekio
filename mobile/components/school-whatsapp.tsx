@@ -101,6 +101,59 @@ async function metaSignup(signup: { appId: string; configId: string; graphVersio
   }
 }
 
+const SIGNUP_KEY = "anekio-wa-signup";
+
+/** Phones (and in-app browsers) run Meta's SDK as a redirect whose address we cannot repeat. */
+function phoneBrowser() {
+  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
+}
+
+/** Where Meta sends the school back on a phone. Must be listed in Meta → Facebook Login for Business → Valid OAuth redirect URIs. */
+function signupReturnUrl() {
+  return `${window.location.origin}/school?tab=whatsapp`;
+}
+
+/** Phone signup: go to Meta's page ourselves with our own return address, so the code swap matches it exactly. */
+function startRedirectSignup(signup: { appId: string; configId: string; graphVersion: string }, mode: "coexistence" | "new") {
+  const state = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+  try {
+    window.sessionStorage.setItem(SIGNUP_KEY, JSON.stringify({ state, mode }));
+  } catch {
+    /* private mode: the state check below then fails safely */
+  }
+  const extras: Record<string, unknown> = { setup: {}, sessionInfoVersion: "3" };
+  if (mode === "coexistence") extras.featureType = "whatsapp_business_app_onboarding";
+  const url = new URL(`https://www.facebook.com/${signup.graphVersion}/dialog/oauth`);
+  url.searchParams.set("client_id", signup.appId);
+  url.searchParams.set("config_id", signup.configId);
+  url.searchParams.set("response_type", "code");
+  url.searchParams.set("override_default_response_type", "true");
+  url.searchParams.set("redirect_uri", signupReturnUrl());
+  url.searchParams.set("state", state);
+  url.searchParams.set("extras", JSON.stringify(extras));
+  window.location.assign(url.toString());
+}
+
+/** Back from Meta's page: the code (or why there is none), once, then the address is cleaned. */
+function takeRedirectResult(): null | { code: string; mode: "coexistence" | "new" } | { error: string } {
+  if (typeof window === "undefined") return null;
+  const params = new URLSearchParams(window.location.search);
+  const code = params.get("code");
+  const failed = params.get("error_reason") || params.get("error");
+  if (!code && !failed) return null;
+  let saved: { state?: string; mode?: "coexistence" | "new" } = {};
+  try {
+    saved = JSON.parse(window.sessionStorage.getItem(SIGNUP_KEY) || "{}");
+    window.sessionStorage.removeItem(SIGNUP_KEY);
+  } catch {
+    /* nothing saved */
+  }
+  window.history.replaceState(null, "", "/school?tab=whatsapp");
+  if (failed) return { error: "Meta's signup was closed before it finished. Nothing was connected." };
+  if (!saved.state || saved.state !== params.get("state")) return { error: "That Meta signup link expired. Tap Connect WhatsApp again." };
+  return { code: code!, mode: saved.mode === "new" ? "new" : "coexistence" };
+}
+
 type Tone = "done" | "wait" | "todo" | "bad";
 
 const TONE: Record<Tone, { box: string; text: string }> = {
@@ -222,6 +275,28 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
     void load();
   }, [load]);
 
+  // Back from Meta's signup page on a phone: finish connecting with the code it sent.
+  const returned = useRef(false);
+  useEffect(() => {
+    if (Platform.OS !== "web" || returned.current) return;
+    returned.current = true;
+    const result = takeRedirectResult();
+    if (!result) return;
+    if ("error" in result) {
+      setError(result.error);
+      return;
+    }
+    void run(`connect-${result.mode}`, async () => {
+      const res = await act<{ ok: true; displayPhone: string; templatesFailed: number }>(token, "connectSchoolWhatsApp", {
+        code: result.code,
+        mode: result.mode,
+        pageUrl: signupReturnUrl(),
+      });
+      return `WhatsApp ${res.displayPhone || "number"} connected.${res.templatesFailed ? " Some messages could not be sent to Meta; tap Send again." : " Messages sent to Meta for approval."}`;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   async function run(key: string, work: () => Promise<string | void>) {
     const mine = ++attempt.current;
     setBusy(key);
@@ -262,12 +337,28 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
   const doneCount = [Boolean(connection), templatesDone, payment === "added"].filter(Boolean).length;
   const connecting = busy.startsWith("connect-");
 
-  const connect = (mode: "coexistence" | "new") =>
-    run(`connect-${mode}`, async () => {
+  const connect = (mode: "coexistence" | "new") => {
+    if (phoneBrowser()) {
+      setBusy(`connect-${mode}`);
+      startRedirectSignup(signup, mode);
+      return;
+    }
+    return run(`connect-${mode}`, async () => {
       const input = await metaSignup(signup, mode);
-      const res = await act<{ ok: true; displayPhone: string; templatesFailed: number }>(token, "connectSchoolWhatsApp", input);
+      let res: { ok: true; displayPhone: string; templatesFailed: number };
+      try {
+        res = await act<{ ok: true; displayPhone: string; templatesFailed: number }>(token, "connectSchoolWhatsApp", input);
+      } catch (e) {
+        // Meta sometimes refuses a popup code over redirect_uri. Its signup page with our own return address always matches.
+        if (e instanceof Error && /redirect_uri/i.test(e.message)) {
+          startRedirectSignup(signup, mode);
+          return new Promise<string>(() => {});
+        }
+        throw e;
+      }
       return `WhatsApp ${res.displayPhone || "number"} connected.${res.templatesFailed ? " Some messages could not be sent to Meta; tap Send again." : " Messages sent to Meta for approval."}`;
     });
+  };
 
   const header = (
     <View className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50">
