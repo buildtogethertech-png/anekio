@@ -24,96 +24,17 @@ type Status =
       ready: boolean;
     };
 
-type SignupSession = { phone_number_id?: string; waba_id?: string; business_id?: string };
-
-declare global {
-  interface Window {
-    FB?: {
-      init: (opts: Record<string, unknown>) => void;
-      login: (cb: (r: { authResponse?: { code?: string } }) => void, opts: Record<string, unknown>) => void;
-    };
-    fbAsyncInit?: () => void;
-  }
-}
-
-let sdkPromise: Promise<void> | null = null;
-
-/** Meta's JavaScript SDK, loaded once, only when the school opens this card on the web. */
-function loadMetaSdk(appId: string, version: string) {
-  if (sdkPromise) return sdkPromise;
-  sdkPromise = new Promise<void>((resolve, reject) => {
-    window.fbAsyncInit = () => {
-      window.FB?.init({ appId, autoLogAppEvents: true, xfbml: false, version });
-      resolve();
-    };
-    const script = document.createElement("script");
-    script.src = "https://connect.facebook.net/en_US/sdk.js";
-    script.async = true;
-    script.defer = true;
-    script.crossOrigin = "anonymous";
-    script.onerror = () => {
-      sdkPromise = null;
-      reject(new Error("Could not load Meta. Check the internet and try again."));
-    };
-    document.body.appendChild(script);
-  });
-  return sdkPromise;
-}
-
-/** Runs Meta's Embedded Signup popup and resolves with the code and the number the school picked. */
-async function metaSignup(signup: { appId: string; configId: string; graphVersion: string }, mode: "coexistence" | "new") {
-  await loadMetaSdk(signup.appId, signup.graphVersion);
-  let session: SignupSession = {};
-  let cancelled = false;
-  const onMessage = (e: MessageEvent) => {
-    let host = "";
-    try {
-      host = new URL(e.origin).hostname;
-    } catch {
-      return;
-    }
-    if (!/(^|\.)facebook\.com$/.test(host)) return;
-    try {
-      const data = typeof e.data === "string" ? JSON.parse(e.data) : e.data;
-      if (data?.type !== "WA_EMBEDDED_SIGNUP") return;
-      if (data.event === "CANCEL") cancelled = true;
-      if (data.data) session = { ...session, ...data.data };
-    } catch {
-      /* other Meta messages */
-    }
-  };
-  window.addEventListener("message", onMessage);
-  try {
-    const code = await new Promise<string>((resolve) => {
-      const extras: Record<string, unknown> = { setup: {}, sessionInfoVersion: "3" };
-      if (mode === "coexistence") extras.featureType = "whatsapp_business_app_onboarding";
-      window.FB!.login(
-        (r) => resolve(r?.authResponse?.code || ""),
-        { config_id: signup.configId, response_type: "code", override_default_response_type: true, extras }
-      );
-    });
-    // The session message can land just after the login callback.
-    await new Promise((r) => setTimeout(r, 600));
-    if (!code) throw new Error(cancelled ? "The Meta window was closed before it finished. Nothing was connected." : "Meta did not finish. Nothing was connected.");
-    return { code, wabaId: session.waba_id || "", phoneNumberId: session.phone_number_id || "", businessId: session.business_id || "", mode, pageUrl: window.location.href };
-  } finally {
-    window.removeEventListener("message", onMessage);
-  }
-}
-
 const SIGNUP_KEY = "anekio-wa-signup";
-
-/** Phones (and in-app browsers) run Meta's SDK as a redirect whose address we cannot repeat. */
-function phoneBrowser() {
-  return typeof navigator !== "undefined" && /Android|iPhone|iPad|iPod|Mobile|FBAN|FBAV|Instagram/i.test(navigator.userAgent);
-}
 
 /** Where Meta sends the school back on a phone. Must be listed in Meta → Facebook Login for Business → Valid OAuth redirect URIs. */
 function signupReturnUrl() {
   return `${window.location.origin}/school?tab=whatsapp`;
 }
 
-/** Phone signup: go to Meta's page ourselves with our own return address, so the code swap matches it exactly. */
+/**
+ * Meta's signup page with our own return address. Codes from the JavaScript SDK popup are tied to an internal
+ * Meta address we cannot repeat, so the code swap fails; with our address it matches exactly.
+ */
 function startRedirectSignup(signup: { appId: string; configId: string; graphVersion: string }, mode: "coexistence" | "new") {
   const state = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
   try {
@@ -338,26 +259,9 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
   const connecting = busy.startsWith("connect-");
 
   const connect = (mode: "coexistence" | "new") => {
-    if (phoneBrowser()) {
-      setBusy(`connect-${mode}`);
-      startRedirectSignup(signup, mode);
-      return;
-    }
-    return run(`connect-${mode}`, async () => {
-      const input = await metaSignup(signup, mode);
-      let res: { ok: true; displayPhone: string; templatesFailed: number };
-      try {
-        res = await act<{ ok: true; displayPhone: string; templatesFailed: number }>(token, "connectSchoolWhatsApp", input);
-      } catch (e) {
-        // Meta sometimes refuses a popup code over redirect_uri. Its signup page with our own return address always matches.
-        if (e instanceof Error && /redirect_uri/i.test(e.message)) {
-          startRedirectSignup(signup, mode);
-          return new Promise<string>(() => {});
-        }
-        throw e;
-      }
-      return `WhatsApp ${res.displayPhone || "number"} connected.${res.templatesFailed ? " Some messages could not be sent to Meta; tap Send again." : " Messages sent to Meta for approval."}`;
-    });
+    setError("");
+    setBusy(`connect-${mode}`);
+    startRedirectSignup(signup, mode);
   };
 
   const header = (
@@ -453,12 +357,12 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
         <View className="gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
           <View className="flex-row items-center gap-2">
             <ActivityIndicator size="small" color="#059669" />
-            <Text className="flex-1 text-sm font-medium text-emerald-800">Finish the steps in Meta's window…</Text>
+            <Text className="flex-1 text-sm font-medium text-emerald-800">Connecting with Meta…</Text>
             <Pressable onPress={cancelWaiting}>
               <Text className="text-sm font-medium text-ink-700">Cancel</Text>
             </Pressable>
           </View>
-          <Text className="text-xs text-emerald-800">No window? Allow pop-ups for this site and try again.</Text>
+          <Text className="text-xs text-emerald-800">Taking you to Meta. If nothing happens, tap Cancel and try again.</Text>
         </View>
       ) : (
         <View className="gap-3">
