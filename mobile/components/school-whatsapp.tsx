@@ -26,6 +26,25 @@ type Status =
 
 const SIGNUP_KEY = "anekio-wa-signup";
 
+/** The address the app was opened with, read before the router rewrites it. */
+const BOOT_HREF = typeof window !== "undefined" && window.location ? window.location.href : "";
+let bootReturnTaken = false;
+
+/**
+ * Meta's answer in the opening address. Meta adds "#_=_", and the browser can then show
+ * /school#_=_?tab=whatsapp&code=…, so read everything after the first "?" wherever it is.
+ */
+function bootReturnParams() {
+  if (bootReturnTaken || !BOOT_HREF.includes("?")) return null;
+  const params = new URLSearchParams(BOOT_HREF.replace(/^[^?]*\?/, "").replace(/#_=_$/, "").replace(/#/g, "&"));
+  return params.get("code") || params.get("error") || params.get("error_reason") ? params : null;
+}
+
+/** True when the app was opened by Meta's signup coming back; Settings then opens the WhatsApp page. */
+export function hasMetaSignupReturn() {
+  return Platform.OS === "web" && Boolean(bootReturnParams());
+}
+
 /** Where Meta sends the school back on a phone. Must be listed in Meta → Facebook Login for Business → Valid OAuth redirect URIs. */
 function signupReturnUrl() {
   return `${window.location.origin}/school?tab=whatsapp`;
@@ -58,7 +77,9 @@ function startRedirectSignup(signup: { appId: string; configId: string; graphVer
 /** Back from Meta's page: the code (or why there is none), once, then the address is cleaned. */
 function takeRedirectResult(): null | { code: string; mode: "coexistence" | "new" } | { error: string } {
   if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search);
+  const params = bootReturnParams();
+  if (!params) return null;
+  bootReturnTaken = true;
   const code = params.get("code");
   const failed = params.get("error_reason") || params.get("error");
   if (!code && !failed) return null;

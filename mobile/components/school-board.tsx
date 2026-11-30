@@ -21,7 +21,7 @@ import { calendarFrom } from "../lib/calendar";
 import { parsePayrollRules } from "../lib/payroll";
 import { webOrigin } from "../lib/api";
 import { useOptionalRecord, useRecord, type AdmissionFormField, type RecordPayload } from "../lib/record";
-import { SchoolWhatsAppCard } from "./school-whatsapp";
+import { hasMetaSignupReturn, SchoolWhatsAppCard } from "./school-whatsapp";
 import { useSession } from "../lib/session";
 import { pickFile, uploadFile, type PickedFile } from "../lib/upload";
 import { cloneFields, FormBuilderModal } from "./form-builder";
@@ -1866,6 +1866,10 @@ export function SchoolBoard() {
   const s = data?.school;
   const router = useRouter();
   const params = useLocalSearchParams<{ tab?: string | string[]; group?: string | string[] }>();
+  // Opened by Meta's WhatsApp signup coming back: go to the WhatsApp page, which finishes connecting.
+  useEffect(() => {
+    if (hasMetaSignupReturn()) router.replace("/school?tab=whatsapp" as never);
+  }, [router]);
   const tabParam = firstParam(params.tab);
   const groupParam = firstParam(params.group);
   const linked = tabFromParam(tabParam);
