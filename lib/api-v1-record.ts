@@ -1,4 +1,5 @@
 import { takenRollsByClass } from "./student-rolls";
+import { orgHasFeature } from "./org-features";
 import {
   getClassRoster,
   getClassExamPapers,
@@ -1648,6 +1649,7 @@ async function officePayload(user: AccessUser) {
       policy: gradePolicyFrom(config),
       plan: parseExamPlan(current.examPlanJson),
       pay: payFormFromSecrets(paySecretsFromRow(config)),
+      whatsappBeta: await orgHasFeature("whatsapp"),
       documentsReady: {
         feeInvoice: activeFeeDocumentTypes.has("FEE_INVOICE"),
         paymentReceipt: activeFeeDocumentTypes.has("PAYMENT_RECEIPT"),

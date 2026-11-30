@@ -187,6 +187,13 @@ import {
   uploadStudentDocumentCore,
 } from "./document-studio";
 import { startInboxThreadCore, sendInboxMessageCore, updateInboxThreadCore } from "./inbox";
+import {
+  connectSchoolWhatsAppCore,
+  disconnectSchoolWhatsAppCore,
+  resubmitSchoolWhatsAppTemplatesCore,
+  schoolWhatsAppStatusCore,
+  testSchoolWhatsAppCore,
+} from "./school-whatsapp";
 import { reviewProfileRequestCore, submitProfileRequestCore } from "./profile-requests";
 import { recordStaffSalaryPaymentCore, recordStaffSalaryPaymentsBulkCore, voidStaffSalaryPaymentCore } from "./salary-payments";
 
@@ -315,6 +322,17 @@ export async function runAct(
     case "replyParentQuery":
       await replyParentQueryCore(user, body as never);
       break;
+    case "schoolWhatsAppStatus":
+      return { ok: true, ...(await schoolWhatsAppStatusCore(user)) };
+    case "connectSchoolWhatsApp":
+      return { ok: true, ...(await connectSchoolWhatsAppCore(user, body as never)) };
+    case "resubmitSchoolWhatsAppTemplates":
+      return { ok: true, ...(await resubmitSchoolWhatsAppTemplatesCore(user)) };
+    case "disconnectSchoolWhatsApp":
+      await disconnectSchoolWhatsAppCore(user);
+      break;
+    case "testSchoolWhatsApp":
+      return { ok: true, ...(await testSchoolWhatsAppCore(user, body as never)) };
     case "saveSchoolIdentity":
       await saveSchoolIdentityCore(user, body as never);
       break;

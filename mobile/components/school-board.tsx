@@ -20,7 +20,8 @@ import { StaffAttendanceSettings } from "./attendance-geo";
 import { calendarFrom } from "../lib/calendar";
 import { parsePayrollRules } from "../lib/payroll";
 import { webOrigin } from "../lib/api";
-import { useRecord, type AdmissionFormField, type RecordPayload } from "../lib/record";
+import { useOptionalRecord, useRecord, type AdmissionFormField, type RecordPayload } from "../lib/record";
+import { SchoolWhatsAppCard } from "./school-whatsapp";
 import { useSession } from "../lib/session";
 import { pickFile, uploadFile, type PickedFile } from "../lib/upload";
 import { cloneFields, FormBuilderModal } from "./form-builder";
@@ -54,12 +55,20 @@ const TABS = [
   { id: "feeAddons", label: "Add-ons", hint: "Optional charges like transport or meals", group: "Fees" },
   { id: "feeLate", label: "Late fee & due date", hint: "When fees are due and the late charge", group: "Fees" },
   { id: "collect", label: "Payment methods", hint: "UPI, bank, gateway", group: "Fees" },
+  // Beta: shown only to schools Anekio Admin switched on (see useShownTabs).
+  { id: "whatsapp", label: "WhatsApp", hint: "Reminders, receipts and absent alerts from your school's number", group: "Fees" },
   { id: "documents", label: "Document Studio", hint: "Design printable PDFs. Fee amounts stay in Fees.", group: "Documents" },
   { id: "forms", label: "Forms & Templates", hint: "Configure reusable student and staff forms", group: "Admissions" },
   { id: "website", label: "School website", hint: "Public school page, admissions, enquiry form, and incoming leads", group: "Admissions" },
 ] as const;
 
 type Tab = (typeof TABS)[number]["id"];
+
+/** Settings pages this school can see: WhatsApp only when its Beta is on. */
+function useShownTabs() {
+  const beta = Boolean(useOptionalRecord()?.data?.school?.whatsappBeta);
+  return beta ? TABS : TABS.filter((item) => item.id !== "whatsapp");
+}
 /** Fee structure pages live in the Fees setup screen; Settings links straight to the right pane. */
 const FEE_SETUP_PANE: Partial<Record<Tab, string>> = { feeClasses: "class", feeAddons: "other", feeLate: "late" };
 type Door = (typeof TABS)[number]["group"];
@@ -167,12 +176,13 @@ function Half({ children }: { children: React.ReactNode }) {
 }
 
 function SchoolDoors({ onOpen }: { onOpen: (group: Door) => void }) {
+  const tabs = useShownTabs();
   const { width } = useWindowDimensions();
   const stack = width < 640;
   return (
     <View className="flex-row flex-wrap gap-3">
       {TAB_GROUPS.map((group) => {
-        const items = TABS.filter((item) => item.group === group);
+        const items = tabs.filter((item) => item.group === group);
         return (
           <Pressable
             key={group}
@@ -209,6 +219,7 @@ const TAB_ICONS: Record<Tab, { icon: keyof typeof Ionicons.glyphMap; tone: strin
   phones: { icon: "phone-portrait-outline", tone: "#1F45C7" },
   staffAttendance: { icon: "finger-print-outline", tone: "#0f766e" },
   collect: { icon: "wallet-outline", tone: "#059669" },
+  whatsapp: { icon: "logo-whatsapp", tone: "#16a34a" },
   feeClasses: { icon: "cash-outline", tone: "#059669" },
   feeAddons: { icon: "add-circle-outline", tone: "#0d9488" },
   feeLate: { icon: "alarm-outline", tone: "#d97706" },
@@ -236,10 +247,11 @@ function PhoneSettingsList({
   onOpen: (id: Tab) => void;
   onSetup: () => void;
 }) {
+  const tabs = useShownTabs();
   const [query, setQuery] = useState("");
   const q = query.trim().toLowerCase();
   const matches = q
-    ? TABS.filter((item) => `${item.label} ${item.hint} ${item.group}`.toLowerCase().includes(q))
+    ? tabs.filter((item) => `${item.label} ${item.hint} ${item.group}`.toLowerCase().includes(q))
     : [];
   const row = (item: (typeof TABS)[number], i: number) => {
     const meta = TAB_ICONS[item.id];
@@ -308,7 +320,7 @@ function PhoneSettingsList({
             </Pressable>
           ) : null}
           {PHONE_SECTIONS.map((section) => {
-            const items = TABS.filter((item) => section.groups.includes(item.group));
+            const items = tabs.filter((item) => section.groups.includes(item.group));
             return (
               <View key={section.title}>
                 <Text className="mb-1.5 px-1 text-xs font-semibold uppercase tracking-wide text-ink-500">{section.title}</Text>
@@ -1057,7 +1069,7 @@ function PhoneClassList({
 }
 
 function SchoolGroupList({ group, onPick }: { group: Door; onPick: (id: Tab) => void }) {
-  const items = TABS.filter((item) => item.group === group);
+  const items = useShownTabs().filter((item) => item.group === group);
   return (
     <View className="overflow-hidden rounded-lg border border-ink-200 bg-white">
       {items.map((item, i) => (
@@ -1909,6 +1921,11 @@ export function SchoolBoard() {
     setLevel("doors");
   }, [tabParam, groupParam]);
 
+  // A WhatsApp link opened by a school without the Beta goes back to the Fees settings.
+  useEffect(() => {
+    if (tab === "whatsapp" && data?.school && !data.school.whatsappBeta) router.replace("/school?group=Fees" as never);
+  }, [tab, data?.school, router]);
+
   useEffect(() => {
     if (!s) return;
     setForm(blankForm(s));
@@ -2135,12 +2152,13 @@ export function SchoolBoard() {
     }
   }
 
+  const shownTabs = TABS.filter((item) => item.id !== "whatsapp" || Boolean(data?.school?.whatsappBeta));
   const hint = TABS.find((t) => t.id === tab)?.hint;
   const current = TABS.find((t) => t.id === tab) ?? TABS[0];
   const savedWebsite = (s as unknown as { website?: { slug?: string; enabled?: boolean } } | undefined)?.website;
   const slugIsOwn = Boolean(form.websiteSlug && savedWebsite?.slug && form.websiteSlug.trim() === savedWebsite.slug);
   const websiteDirtyHint = Boolean(savedWebsite) && Boolean(savedWebsite?.enabled) !== form.websiteEnabled;
-  const showSave = tab !== "forms" && tab !== "calendar" && tab !== "exams" && tab !== "clock" && tab !== "subjects" && tab !== "sessions" && tab !== "classes" && tab !== "leave" && tab !== "documents" && tab !== "payroll" && tab !== "phones" && tab !== "staffAttendance";
+  const showSave = tab !== "forms" && tab !== "calendar" && tab !== "exams" && tab !== "clock" && tab !== "subjects" && tab !== "sessions" && tab !== "classes" && tab !== "leave" && tab !== "documents" && tab !== "payroll" && tab !== "phones" && tab !== "staffAttendance" && tab !== "whatsapp";
   const showPreview = false;
 
   function showSchool(next: { tab?: Tab; group?: Door } = {}) {
@@ -2151,7 +2169,7 @@ export function SchoolBoard() {
 
   function openDoor(group: Door) {
     setDoor(group);
-    const items = TABS.filter((item) => item.group === group);
+    const items = shownTabs.filter((item) => item.group === group);
     if (items.length === 1) {
       setTab(items[0].id);
       setLevel("page");
@@ -2181,7 +2199,7 @@ export function SchoolBoard() {
       return;
     }
     if (level === "page") {
-      const items = TABS.filter((item) => item.group === door);
+      const items = shownTabs.filter((item) => item.group === door);
       if (items.length === 1) {
         setLevel("doors");
         showSchool();
@@ -2255,7 +2273,7 @@ export function SchoolBoard() {
       {level !== "doors" ? (
         <BackLink
           onPress={goBack}
-          label={!phone && level === "page" && TABS.filter((item) => item.group === door).length > 1 ? door : "Settings"}
+          label={!phone && level === "page" && shownTabs.filter((item) => item.group === door).length > 1 ? door : "Settings"}
         />
       ) : null}
       {phone && level === "doors" ? (
@@ -2665,6 +2683,12 @@ export function SchoolBoard() {
                     await reload();
                   }}
                 />
+              </View>
+            ) : null}
+
+            {tab === "whatsapp" && data?.school?.whatsappBeta ? (
+              <View className={phone ? "" : "mt-4"}>
+                <SchoolWhatsAppCard token={token} canEdit={edit} onMessage={(text) => toast.show(text)} />
               </View>
             ) : null}
 

@@ -1653,6 +1653,8 @@ model SaasOrg {
   teacherCount       Int?
   studentCount       Int?
   plan               String                  @default("Monthly school")
+  /// JSON list of beta features switched on in Anekio Admin, e.g. ["whatsapp"].
+  features           String                  @default("[]")
   monthlyPrice       Int                     @default(1000)
   paymentStatus      String                  @default("PENDING")
   subscriptionStatus String                  @default("LEAD")

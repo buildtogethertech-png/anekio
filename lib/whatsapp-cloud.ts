@@ -182,7 +182,8 @@ export async function listWhatsAppTemplates(connectionId: string) {
   }));
 }
 
-export async function sendWhatsAppTemplate(opts: { phone?: string | null; template: string; language: string; params?: string[]; orgId?: string | null }) {
+/** `tag` is stored with the send (e.g. "absent:<studentId>:<date>") so the same alert is not sent twice. */
+export async function sendWhatsAppTemplate(opts: { phone?: string | null; template: string; language: string; params?: string[]; orgId?: string | null; tag?: string }) {
   const sender = await senderFor(opts.orgId);
   if (!sender) throw new Error("No WhatsApp number is connected. Connect one in Anekio Admin → WhatsApp.");
   const to = indiaWhatsAppNumber(opts.phone);
@@ -201,11 +202,11 @@ export async function sendWhatsAppTemplate(opts: { phone?: string | null; templa
       },
     });
     const waMessageId = body.messages?.[0]?.id || "";
-    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", waMessageId, status: "sent", peerPhone: to, template } });
+    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", waMessageId, status: "sent", peerPhone: to, template, body: opts.tag || "" } });
     return { waMessageId, from: sender.displayPhone };
   } catch (e) {
     const error = e instanceof Error ? e.message : "WhatsApp send failed";
-    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", status: "failed", peerPhone: to, template, error: error.slice(0, 500) } });
+    await prisma.whatsAppEvent.create({ data: { phoneNumberId: sender.phoneNumberId, kind: "SENT", status: "failed", peerPhone: to, template, body: opts.tag || "", error: error.slice(0, 500) } });
     throw e;
   }
 }
@@ -317,6 +318,12 @@ export const ANEKIO_TEMPLATES: TemplateDef[] = [
     example: ["Ramesh Kumar", "Sri Ramakrishna School", "29 November 2026", "Aarav Kumar", "LKG-A", "9876543210"],
   },
   {
+    name: "school_notice",
+    hi: "नमस्ते {{1}} जी,\n{{2}} की ओर से सूचना:\n{{3}}\nधन्यवाद।",
+    en: "Dear {{1}},\nThis is a message from {{2}}:\n{{3}}\nThank you.",
+    example: ["Ramesh Kumar", "Sri Ramakrishna School", "The school will remain closed on 2 December for Guru Nanak Jayanti."],
+  },
+  {
     name: "subscription_renewal_reminder",
     hi: "नमस्ते {{1}} जी,\n{{2}} का Anekio प्लान {{3}} को समाप्त हो रहा है।\nबिना रुकावट जारी रखने के लिए यहाँ रिन्यू करें: {{4}}\n– टीम Anekio",
     en: "Dear {{1}},\nThe Anekio plan for {{2}} ends on {{3}}.\nTo continue without interruption, please renew here: {{4}}\n– Team Anekio",
@@ -324,15 +331,18 @@ export const ANEKIO_TEMPLATES: TemplateDef[] = [
   },
 ];
 
-/** Create every Anekio template in both languages on the connected account; existing ones are skipped. */
-export async function submitAnekioTemplates(connectionId: string) {
+/** Templates a school's own number gets. The renewal reminder is Anekio writing to the school, so it stays on Anekio's number. */
+export const SCHOOL_TEMPLATE_NAMES = ANEKIO_TEMPLATES.map((t) => t.name).filter((name) => name !== "subscription_renewal_reminder");
+
+/** Create Anekio templates in both languages on the connected account; existing ones are skipped. */
+export async function submitAnekioTemplates(connectionId: string, names?: string[]) {
   const row = await prisma.whatsAppConnection.findUnique({ where: { id: connectionId } });
   if (!row) throw new Error("Connect a number first.");
   const token = decrypt(row.encryptedToken);
   const existing = await graph<{ data?: { name: string; language: string }[] }>(`${row.wabaId}/message_templates`, token, { query: { fields: "name,language", limit: "200" } });
   const have = new Set((existing.data || []).map((t) => `${t.name}:${t.language}`));
   const results: { template: string; language: string; result: string }[] = [];
-  for (const t of ANEKIO_TEMPLATES) {
+  for (const t of ANEKIO_TEMPLATES.filter((row) => !names || names.includes(row.name))) {
     for (const [language, text] of [["hi", t.hi], ["en", t.en]] as const) {
       if (have.has(`${t.name}:${language}`)) {
         results.push({ template: t.name, language, result: "already there" });
@@ -383,4 +393,19 @@ export async function whatsAppStats() {
   ]);
   const by = (s: string) => statuses.find((r) => r.status === s)?._count._all || 0;
   return { sent, delivered: by("delivered") + by("read"), read: by("read"), failed: failedSends + by("failed"), replies };
+}
+
+/**
+ * Has the school added a payment method for its WhatsApp account? Meta bills the account's owner.
+ * "unknown" when Meta does not say (the card then only shows the link).
+ */
+export async function whatsAppPaymentStatus(connectionId: string): Promise<"added" | "missing" | "unknown"> {
+  const row = await prisma.whatsAppConnection.findUnique({ where: { id: connectionId } });
+  if (!row) return "unknown";
+  try {
+    const body = await graph<{ primary_funding_id?: string }>(row.wabaId, decrypt(row.encryptedToken), { query: { fields: "primary_funding_id" } });
+    return body.primary_funding_id ? "added" : "missing";
+  } catch {
+    return "unknown";
+  }
 }

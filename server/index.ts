@@ -112,6 +112,7 @@ import { adminInvoicePdf } from "../lib/saas-invoice-pdf";
 import { sendSaasEmailEvent } from "../lib/saas-email";
 import { createPaymentLink, createPlan, getPaymentLink, markCouponUsed, quoteForSchool, setCouponActive, setPlanActive, updateSitePricing } from "../lib/saas-pricing";
 import { createAddon, setAddonActive } from "../lib/saas-addons";
+import { setOrgFeature } from "../lib/org-features";
 import { connectWhatsApp, connectWhatsAppManual, createWhatsAppTemplate, disconnectWhatsApp, submitAnekioTemplates, recordWhatsAppWebhook, sendWhatsAppTemplate, verifyWhatsAppSignature, whatsappCloudConfig } from "../lib/whatsapp-cloud";
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
@@ -1226,6 +1227,21 @@ app.post(["/orgs/:id/support-code", "/anekio-admin/orgs/:id/support-code"], asyn
   } catch (e) {
     const message = e instanceof Error ? e.message : "Could not create a support login.";
     res.redirect(303, `${basePath || "/"}?view=org&id=${encodeURIComponent(orgId)}&tab=users&error=${encodeURIComponent(message)}`);
+  }
+});
+
+app.post(["/orgs/:id/features", "/anekio-admin/orgs/:id/features"], async (req, res, next) => {
+  if (!adminRouteRequest(req)) return next();
+  const session = requireAdminAction(req, res);
+  if (!session) return;
+  const basePath = adminBase(req);
+  const orgId = String(req.params.id || "");
+  const on = String(req.body?.on || "") === "1";
+  try {
+    await setOrgFeature(orgId, String(req.body?.feature || ""), on, session.email);
+    res.redirect(303, `${basePath || "/"}?view=org&id=${encodeURIComponent(orgId)}&saved=${encodeURIComponent(on ? "Feature turned on for this school." : "Feature turned off for this school.")}`);
+  } catch (e) {
+    res.redirect(303, `${basePath || "/"}?view=org&id=${encodeURIComponent(orgId)}&error=${encodeURIComponent(e instanceof Error ? e.message : "Could not change the feature.")}`);
   }
 });
 
