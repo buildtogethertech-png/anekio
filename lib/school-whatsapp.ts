@@ -217,7 +217,7 @@ async function needBeta(user: AccessUser) {
 /** After Meta's Embedded Signup popup: save the number for this school and send Anekio's templates for approval. */
 export async function connectSchoolWhatsAppCore(
   user: AccessUser,
-  input: { code?: string; wabaId?: string; phoneNumberId?: string; businessId?: string; mode?: string }
+  input: { code?: string; wabaId?: string; phoneNumberId?: string; businessId?: string; mode?: string; pageUrl?: string }
 ) {
   await needBeta(user);
   const orgId = currentTenantOrg();

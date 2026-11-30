@@ -95,7 +95,7 @@ async function metaSignup(signup: { appId: string; configId: string; graphVersio
     // The session message can land just after the login callback.
     await new Promise((r) => setTimeout(r, 600));
     if (!code) throw new Error(cancelled ? "The Meta window was closed before it finished. Nothing was connected." : "Meta did not finish. Nothing was connected.");
-    return { code, wabaId: session.waba_id || "", phoneNumberId: session.phone_number_id || "", businessId: session.business_id || "", mode };
+    return { code, wabaId: session.waba_id || "", phoneNumberId: session.phone_number_id || "", businessId: session.business_id || "", mode, pageUrl: window.location.href };
   } finally {
     window.removeEventListener("message", onMessage);
   }

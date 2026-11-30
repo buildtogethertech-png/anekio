@@ -63,17 +63,42 @@ async function graph<T = Record<string, unknown>>(path: string, token: string, i
   return body as T;
 }
 
-/** Embedded Signup gives a short-lived code; trade it for the business token. */
-async function exchangeCode(code: string) {
+/**
+ * Embedded Signup gives a short-lived code; trade it for the business token.
+ * A popup code needs no redirect_uri. When the SDK ran as a page redirect (phones, blocked popups) the code is
+ * tied to the page it came from, so Meta then asks for that exact address: try the pages the browser reported.
+ */
+async function exchangeCode(code: string, redirectUris: string[] = []) {
   const { appId, appSecret, graphVersion } = whatsappCloudConfig();
-  const url = new URL(`${GRAPH}/${graphVersion}/oauth/access_token`);
-  url.searchParams.set("client_id", appId);
-  url.searchParams.set("client_secret", appSecret);
-  url.searchParams.set("code", code);
-  const res = await fetch(url);
-  const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message?: string } };
-  if (!res.ok || !body.access_token) throw new Error(body.error?.message || "Meta did not return a token. Please connect again.");
-  return body.access_token;
+  let lastError = "";
+  for (const redirectUri of ["", ...new Set(redirectUris.filter(Boolean))]) {
+    const url = new URL(`${GRAPH}/${graphVersion}/oauth/access_token`);
+    url.searchParams.set("client_id", appId);
+    url.searchParams.set("client_secret", appSecret);
+    url.searchParams.set("code", code);
+    if (redirectUri) url.searchParams.set("redirect_uri", redirectUri);
+    const res = await fetch(url);
+    const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message?: string } };
+    if (res.ok && body.access_token) return body.access_token;
+    lastError = body.error?.message || "Meta did not return a token. Please connect again.";
+    if (!/redirect_uri/i.test(lastError)) break;
+  }
+  throw new Error(lastError);
+}
+
+/** Addresses the signup page could have used as redirect_uri, from what the browser sent. */
+function redirectCandidates(raw: unknown) {
+  const out: string[] = [];
+  for (const value of String(raw || "").split("|")) {
+    try {
+      const url = new URL(value.trim());
+      if (!/^https?:$/.test(url.protocol)) continue;
+      out.push(url.href, `${url.origin}${url.pathname}`, `${url.origin}/`);
+    } catch {
+      /* not a URL */
+    }
+  }
+  return out.slice(0, 6);
 }
 
 async function sharedWabaIds(token: string) {
@@ -87,7 +112,7 @@ async function sharedWabaIds(token: string) {
 }
 
 export async function connectWhatsApp(
-  input: { code?: unknown; wabaId?: unknown; phoneNumberId?: unknown; businessId?: unknown; mode?: unknown; orgId?: string | null },
+  input: { code?: unknown; wabaId?: unknown; phoneNumberId?: unknown; businessId?: unknown; mode?: unknown; pageUrl?: unknown; orgId?: string | null },
   actorEmail: string
 ) {
   if (!whatsappCloudConfig().signupReady) throw new Error("Set META_APP_ID, META_WA_CONFIG_ID and META_APP_SECRET on the server first.");
@@ -97,7 +122,7 @@ export async function connectWhatsApp(
   const coexistence = input.mode === "coexistence";
   if (!code) throw new Error("Meta did not finish the signup. Please try again.");
 
-  const token = await exchangeCode(code);
+  const token = await exchangeCode(code, redirectCandidates(input.pageUrl));
   // The popup's session message sometimes does not arrive; the token itself says which WhatsApp account was shared.
   if (!wabaId) wabaId = (await sharedWabaIds(token))[0] || "";
   if (!wabaId) throw new Error("Meta did not share a WhatsApp account. Run Connect again and finish every step, including choosing the number.");

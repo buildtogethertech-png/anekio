@@ -26,7 +26,14 @@ function fakeMeta(input: RequestInfo | URL, init?: RequestInit) {
   const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : null;
   calls.push({ url, method, body });
   const json = (data: unknown) => Promise.resolve(new Response(JSON.stringify(data), { status: 200, headers: { "Content-Type": "application/json" } }));
-  if (url.includes("/oauth/access_token")) return json({ access_token: "school-token-xyz" });
+  if (url.includes("/oauth/access_token")) {
+    const params = new URL(url).searchParams;
+    // A code from a page redirect (phones) only works with that page's exact address.
+    if (params.get("code") === "redirect-code" && params.get("redirect_uri") !== "https://app.anekio.test/school?tab=whatsapp") {
+      return Promise.resolve(new Response(JSON.stringify({ error: { message: "Error validating verification code. Please make sure your redirect_uri is identical to the one you used in the OAuth dialog request" } }), { status: 400 }));
+    }
+    return json({ access_token: "school-token-xyz" });
+  }
   if (url.includes("/subscribed_apps")) return json({ success: true });
   if (url.includes("/message_templates") && method === "GET") return json({ data: templates });
   if (url.includes("/message_templates") && method === "POST") return json({ id: "t1", status: "PENDING", category: "UTILITY" });
@@ -117,6 +124,15 @@ describe.sequential("WhatsApp from the school's own number", () => {
     expect(submitted).toContain("student_absent_alert:hi");
     expect(submitted).toContain("school_notice:en");
     expect(submitted.some((t) => t.startsWith("subscription_renewal_reminder"))).toBe(false);
+  });
+
+  it("connects with a code from a phone, where Meta wants the page address back", async () => {
+    const res = await asSchool(() =>
+      wa.connectSchoolWhatsAppCore(office, { code: "redirect-code", wabaId: "waba-school", phoneNumberId: "pn-school", mode: "coexistence", pageUrl: "https://app.anekio.test/school?tab=whatsapp" })
+    );
+    expect(res.displayPhone).toBe("+91 98765 43210");
+    const tries = calls.filter((c) => c.url.includes("/oauth/access_token")).map((c) => new URL(c.url).searchParams.get("redirect_uri"));
+    expect(tries).toEqual([null, "https://app.anekio.test/school?tab=whatsapp"]);
   });
 
   it("shows each step's state, including whether Meta has a payment method", async () => {
