@@ -151,11 +151,26 @@ export async function api<T>(path: string, token: string | null, init?: RequestI
   for (const [key, value] of Object.entries(appVersionHeaders())) headers.set(key, value);
   const url = `${apiBase()}/api/v1${path}`;
   console.log("[anekio]", init?.method || "GET", url);
+  const method = String(init?.method || "GET").toUpperCase();
   let res: Response;
   try {
     res = await fetch(url, { ...init, headers });
   } catch {
-    throw new Error(`Can't reach ${url}. Same Wi-Fi as the computer, keep npm run api on.`);
+    // A dropped mobile connection often comes back in a moment. Retry reads only: a repeated
+    // POST (collect fee, save marks) could be applied twice if the first one did reach the server.
+    if (method !== "GET") throw new Error(networkErrorMessage(url));
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    try {
+      res = await fetch(url, { ...init, headers });
+    } catch {
+      throw new Error(networkErrorMessage(url));
+    }
   }
   return parse(res) as Promise<T>;
+}
+
+/** What to say when the request never got an answer. Local dev servers (http://) get the setup hint. */
+export function networkErrorMessage(url: string) {
+  if (/^http:\/\//i.test(url)) return `Can't reach ${url}. Same Wi-Fi as the computer, keep npm run api on.`;
+  return "No internet connection. Check your mobile data or Wi-Fi and try again.";
 }
