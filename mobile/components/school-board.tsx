@@ -2303,7 +2303,7 @@ export function SchoolBoard() {
       ) : (
       <Card
         className={phone ? "p-4" : "p-5"}
-        style={tab === "exams" || (phone && (tab === "classes" || tab === "payroll")) ? { borderWidth: 0, backgroundColor: "transparent", padding: 0 } : undefined}
+        style={tab === "exams" || (phone && (tab === "classes" || tab === "payroll" || tab === "whatsapp")) ? { borderWidth: 0, backgroundColor: "transparent", padding: 0 } : undefined}
       >
         <View className={wide ? "flex-row items-start gap-6" : ""}>
           <View className={wide ? "min-w-0 flex-1" : ""}>

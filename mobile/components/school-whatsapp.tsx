@@ -146,7 +146,19 @@ const SENDS = [
   { icon: "person-remove-outline" as const, title: "Absent alert", when: "When today's attendance marks a child absent. Once a day." },
 ];
 
-function StepCard({ n, title, pill, children }: { n: number; title: string; pill: ReactNode; children: ReactNode }) {
+function StepCard({ n, title, pill, narrow, children }: { n: number; title: string; pill: ReactNode; narrow?: boolean; children: ReactNode }) {
+  if (narrow) {
+    return (
+      <View className="rounded-xl border border-ink-200 bg-white p-4">
+        <View className="flex-row items-center justify-between gap-2">
+          <Text className="text-xs font-semibold uppercase tracking-wide text-ink-500">{`Step ${n}`}</Text>
+          {pill}
+        </View>
+        <Text className="mt-1 text-base font-semibold text-ink-900">{title}</Text>
+        <View className="mt-2">{children}</View>
+      </View>
+    );
+  }
   return (
     <View className="rounded-xl border border-ink-200 bg-white p-4">
       <View className="flex-row items-center gap-3">
@@ -195,6 +207,7 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
   const web = Platform.OS === "web";
   const { width } = useWindowDimensions();
   const wide = width >= 1100;
+  const narrow = width < 640;
 
   const load = useCallback(async () => {
     try {
@@ -258,20 +271,35 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
 
   const header = (
     <View className="overflow-hidden rounded-xl border border-emerald-200 bg-emerald-50">
-      <View className="flex-row flex-wrap items-center gap-4 p-5">
-        <View className="h-14 w-14 items-center justify-center rounded-2xl bg-[#25D366] shadow-sm">
-          <Ionicons name="logo-whatsapp" size={30} color="#fff" />
-        </View>
-        <View className="min-w-[220px] flex-1">
-          <View className="flex-row flex-wrap items-center gap-2">
-            <Text className="text-xl font-semibold text-ink-900">WhatsApp for {schoolName}</Text>
+      <View className={narrow ? "gap-3 p-4" : "flex-row items-center gap-4 p-5"}>
+        <View className="flex-row items-center gap-3">
+          <View className={`items-center justify-center bg-[#25D366] shadow-sm ${narrow ? "h-11 w-11 rounded-xl" : "h-14 w-14 rounded-2xl"}`}>
+            <Ionicons name="logo-whatsapp" size={narrow ? 24 : 30} color="#fff" />
+          </View>
+          {narrow ? (
+            <View className="min-w-0 flex-1">
+              <Text className="text-lg font-semibold text-ink-900" numberOfLines={2}>WhatsApp</Text>
+              <Text className="text-xs text-ink-700" numberOfLines={1}>{schoolName}</Text>
+            </View>
+          ) : null}
+          {narrow ? (
             <View className="rounded-full bg-sky-100 px-2 py-0.5">
               <Text className="text-[11px] font-semibold text-sky-700">BETA</Text>
             </View>
-          </View>
-          <Text className="mt-1 text-sm text-ink-700">Parents get reminders, receipts and absent alerts from your school's own WhatsApp number.</Text>
+          ) : null}
         </View>
-        <View className="items-end gap-1.5">
+        <View className={narrow ? "" : "min-w-0 flex-1"}>
+          {narrow ? null : (
+            <View className="flex-row flex-wrap items-center gap-2">
+              <Text className="text-xl font-semibold text-ink-900">WhatsApp for {schoolName}</Text>
+              <View className="rounded-full bg-sky-100 px-2 py-0.5">
+                <Text className="text-[11px] font-semibold text-sky-700">BETA</Text>
+              </View>
+            </View>
+          )}
+          <Text className={`text-sm text-ink-700 ${narrow ? "" : "mt-1"}`}>Parents get reminders, receipts and absent alerts from your school's own WhatsApp number.</Text>
+        </View>
+        <View className={narrow ? "flex-row items-center justify-between" : "items-end gap-1.5"}>
           {status.ready ? <Pill tone="done">Ready to send</Pill> : <Pill tone="wait">{`${doneCount} of 3 steps done`}</Pill>}
           <Pressable onPress={() => void load()} accessibilityLabel="Refresh" className="flex-row items-center gap-1 rounded-md px-2 py-1 active:opacity-70">
             <Ionicons name="refresh" size={14} color="#047857" />
@@ -286,7 +314,7 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
   );
 
   const step1 = (
-    <StepCard n={1} title="Connect your WhatsApp number" pill={connection ? <Pill tone="done">Connected</Pill> : <Pill tone="todo">To do</Pill>}>
+    <StepCard narrow={narrow} n={1} title="Connect your WhatsApp number" pill={connection ? <Pill tone="done">Connected</Pill> : <Pill tone="todo">To do</Pill>}>
       {connection ? (
         <View className="gap-3">
           <View className="flex-row items-center gap-3 rounded-lg border border-ink-200 bg-ink-50 p-3">
@@ -344,17 +372,17 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
       ) : (
         <View className="gap-3">
           <Text className="text-sm text-ink-700">Log in with the Facebook account that manages your school, pick your WhatsApp Business number, and confirm. About 2 minutes.</Text>
-          <View className="flex-row flex-wrap items-center gap-4">
+          <View className={narrow ? "gap-3" : "flex-row flex-wrap items-center gap-4"}>
             <Pressable
               disabled={!canEdit || Boolean(busy)}
               onPress={() => void connect("coexistence")}
-              className="flex-row items-center gap-2 rounded-lg bg-[#25D366] px-5 py-3 active:opacity-80"
+              className={`flex-row items-center justify-center gap-2 rounded-lg bg-[#25D366] px-5 py-3 active:opacity-80 ${narrow ? "w-full" : ""}`}
               style={{ opacity: !canEdit || busy ? 0.5 : 1 }}
             >
               <Ionicons name="logo-whatsapp" size={18} color="#fff" />
               <Text className="text-sm font-semibold text-white">Connect WhatsApp</Text>
             </Pressable>
-            <Pressable disabled={!canEdit || Boolean(busy)} onPress={() => void connect("new")}>
+            <Pressable disabled={!canEdit || Boolean(busy)} onPress={() => void connect("new")} className={narrow ? "items-center py-1" : ""}>
               <Text className="text-sm font-medium text-blue-700">Use a new number instead</Text>
             </Pressable>
           </View>
@@ -369,6 +397,7 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
 
   const step2 = (
     <StepCard
+      narrow={narrow}
       n={2}
       title="Messages approved by Meta"
       pill={!connection ? <Pill tone="todo">Automatic</Pill> : templatesDone ? <Pill tone="done">All ready</Pill> : <Pill tone="wait">{`${approved} of ${templates.length} ready`}</Pill>}
@@ -381,7 +410,7 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
           {status.templatesReachable === false ? <Text className="text-xs text-red-700">Could not reach Meta right now. Tap Refresh in a minute.</Text> : null}
           <View className="flex-row flex-wrap gap-2">
             {templates.map((t) => (
-              <View key={t.name} className="min-w-[230px] flex-1 basis-[45%] flex-row items-center gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5">
+              <View key={t.name} className={`${narrow ? "w-full" : "min-w-[230px] flex-1 basis-[45%]"} flex-row items-center gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5`}>
                 <Ionicons name={TEMPLATE_ICON[t.name] || "chatbubble-outline"} size={16} color="#3d4f66" />
                 <Text className="min-w-0 flex-1 text-sm text-ink-900" numberOfLines={1}>{t.label}</Text>
                 {templatePill(bestStatus(t))}
@@ -410,6 +439,7 @@ export function SchoolWhatsAppCard({ token, canEdit, onMessage, schoolName = "Yo
 
   const step3 = (
     <StepCard
+      narrow={narrow}
       n={3}
       title="Add a payment method in Meta"
       pill={payment === "added" ? <Pill tone="done">Added</Pill> : !connection ? <Pill tone="todo">After connecting</Pill> : payment === "missing" ? <Pill tone="bad">Needed</Pill> : <Pill tone="wait">Check</Pill>}
