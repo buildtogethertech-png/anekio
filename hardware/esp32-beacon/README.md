@@ -7,6 +7,7 @@ app or a copied code does not work. One key per school; we put it on the beacon 
 | File | What |
 |---|---|
 | `esp32-beacon.ino` | The firmware. Keep `BEACON_KEY` as the placeholder here: never commit a real key. |
+| `Flash Anekio Beacon.command` | Double-click in Finder: asks for the key once and a name per board, then runs `flash.sh`. |
 | `flash.sh` | Puts the firmware with a school's key on a board, then checks it is sending. |
 | `case/` | 3D-printed case for the ESP32-C3 SuperMini. |
 

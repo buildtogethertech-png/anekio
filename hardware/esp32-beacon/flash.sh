@@ -37,10 +37,16 @@ fail() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 [[ "$NAME" =~ ^[A-Za-z0-9._-]{1,20}$ ]] || fail "--name: letters, numbers, - . _ only, up to 20 characters"
 
 # ---- 1. Tools (installs only what is missing) -------------------------------------------------------
+LOCAL_BIN="$HOME/.anekio-beacon/bin"
+export PATH="$PATH:$LOCAL_BIN"
 if ! command -v arduino-cli >/dev/null; then
-  command -v brew >/dev/null || fail "Install Homebrew first: https://brew.sh"
   say "Installing arduino-cli"
-  brew install arduino-cli
+  if command -v brew >/dev/null; then
+    brew install arduino-cli
+  else
+    mkdir -p "$LOCAL_BIN"
+    curl -fsSL https://raw.githubusercontent.com/arduino/arduino-cli/master/install.sh | BINDIR="$LOCAL_BIN" sh
+  fi
 fi
 if ! arduino-cli core list 2>/dev/null | grep -qE "^esp32:esp32 +$CORE_VERSION "; then
   say "Installing the ESP32 board package $CORE_VERSION (one time, a few minutes)"
