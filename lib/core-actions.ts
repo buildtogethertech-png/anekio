@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import QRCode from "qrcode";
 import { AttendanceStatus, PaymentMethod, PathTag, Portal, PayrollStatus, Prisma, RoomKind, StaffKind } from "@prisma/client";
 import { sendAisensyWhatsApp } from "./aisensy";
+import { classLabel as waClassLabel, notifyAbsentOnWhatsApp, notifyReceiptOnWhatsApp, schoolWhatsApp, sendSchoolFeeDue } from "./school-whatsapp";
 import { getPayShareChannels, type PayShareChannelId } from "./comms";
 import { cancelReceipt, createReceiptTx, recordReceipt } from "./fee-ledger";
 import { issueDueFeesCore } from "./fee-run";
@@ -1470,6 +1471,9 @@ export async function markAttendanceCore(
       update: { status: row.status, markedById: user.id },
       create: { studentId: row.studentId, date: day, status: row.status, markedById: user.id },
     });
+  }
+  if (stamp === todayLocal) {
+    void notifyAbsentOnWhatsApp(input.rows.filter((row) => row.status === "ABSENT").map((row) => row.studentId), stamp);
   }
 }
 
@@ -3372,6 +3376,7 @@ export async function collectFeeCore(
     notes: paymentAuditNote(user, input),
   });
   if (duplicate) throw new Error(`This UTR / reference is already on receipt ${receipt.receiptNo}`);
+  void notifyReceiptOnWhatsApp(receipt.id);
   return { receiptNo: receipt.receiptNo, receiptId: receipt.id, receiptToken: receipt.shareToken };
 }
 
@@ -3394,6 +3399,8 @@ export async function collectPartialFeesCore(
     notes?: string;
     proofPath?: string;
     collectedBy?: string;
+    /** Siblings paid together: their parent. One receipt for all the children's months. */
+    parentId?: string;
   }
 ) {
   need(user, "fees.collect");
@@ -3418,8 +3425,10 @@ export async function collectPartialFeesCore(
     reference,
     proofPath: feeProofPath(input.proofPath),
     notes: paymentAuditNote(user, input),
+    parentId: String(input.parentId || "") || null,
   });
   if (duplicate) throw new Error(`This UTR / reference is already on receipt ${receipt.receiptNo}`);
+  void notifyReceiptOnWhatsApp(receipt.id);
   return {
     receiptNo: receipt.receiptNo,
     receiptId: receipt.id,
@@ -3598,6 +3607,7 @@ export async function sendStudentPayLinkCore(
   const student = await prisma.student.findUnique({
     where: { id: input.studentId },
     include: {
+      class: true,
       parent: { include: { user: true } },
       feeInvoices: { include: { payments: true } },
     },
@@ -3614,9 +3624,19 @@ export async function sendStudentPayLinkCore(
   const dueNow = picked.reduce((sum, inv) => sum + invoiceBalance(inv).dueNow, 0);
   const channels = await getPayShareChannels();
 
-  if (input.channel === "whatsapp") {
+  if (input.channel === "whatsapp" && (await schoolWhatsApp())) {
+    await sendSchoolFeeDue({
+      phone: parent.phone,
+      parentName: parent.user.name || "Parent",
+      studentName: student.name,
+      classLabel: waClassLabel(student.class),
+      range,
+      amount: dueNow,
+      payUrl,
+    });
+  } else if (input.channel === "whatsapp") {
     if (!channels.whatsapp) {
-      throw new Error("Connect the school's AiSensy key in Admin → School → Communication");
+      throw new Error("Connect the school's WhatsApp in Settings → WhatsApp");
     }
     await sendAisensyWhatsApp({
       phone: parent.phone,

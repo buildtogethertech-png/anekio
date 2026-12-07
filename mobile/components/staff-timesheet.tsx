@@ -113,7 +113,8 @@ export function StaffTimesheet({
 }) {
   const today = ymd(new Date());
   const toast = useToast();
-  const teachers = useMemo(() => staff.filter((p) => p.kind === "teacher"), [staff]);
+  // Teachers first, then office / lab / support staff; each group by name.
+  const people = useMemo(() => [...staff].sort((a, b) => Number(a.kind !== "teacher") - Number(b.kind !== "teacher") || a.name.localeCompare(b.name)), [staff]);
   const [month, setMonth] = useState(today.slice(0, 7));
   const [edit, setEdit] = useState<{ person: Person; date: string; inAt: string; outAt: string; seenInAt: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -201,7 +202,7 @@ export function StaffTimesheet({
     <View style={{ minWidth: tableWidth }}>
       <View className="flex-row border-b border-ink-200 bg-[#F8FAFC]" style={stickyHead}>
         <View className="justify-end border-r border-ink-100 bg-[#F8FAFC] px-3 py-2" style={{ width: NAME_W, ...stickyName, ...stickyHead, zIndex: 6 }}>
-          <Text className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Teacher</Text>
+          <Text className="text-[11px] font-semibold uppercase tracking-wide text-ink-500">Staff</Text>
         </View>
         {dates.map((date) => {
           const n = Number(date.slice(8));
@@ -217,7 +218,7 @@ export function StaffTimesheet({
           );
         })}
       </View>
-      {teachers.map((person, index) => {
+      {people.map((person, index) => {
         const byDate = new Map((person.days ?? []).map((d) => [dateKey(d.date), d]));
         const rowBg = index % 2 ? "#F8FAFC" : "#fff";
         return (
@@ -329,7 +330,7 @@ export function StaffTimesheet({
         ))}
       </View>
       {canEdit ? (
-        <Text className="mb-2 shrink-0 text-[12px] leading-[17px] text-ink-600">Tap a teacher to set today's In and Out time. Past days fill in after Save the day.</Text>
+        <Text className="mb-2 shrink-0 text-[12px] leading-[17px] text-ink-600">Tap a name to set today's In and Out time. Past days fill in after Save the day.</Text>
       ) : null}
       <View className="min-h-0 flex-1">{scroller}</View>
       <Modal
@@ -377,7 +378,7 @@ export function StaffTimesheet({
               {preview.status === "LATE" ? `Late · ${preview.minutesLate} min after ${rules.startTime}` : "Present"}
             </Text>
           ) : (
-            <Text className="text-sm text-ink-500">Empty In marks this teacher absent today.</Text>
+            <Text className="text-sm text-ink-500">Empty In marks them absent today.</Text>
           )}
         </View>
       </Modal>

@@ -12,7 +12,7 @@ import { Alert, FlatList, Image, Linking, Modal as RnModal, Platform, Pressable,
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { GeneratePayment } from "./generate-payment";
+import { GeneratePayment, siblingsOf } from "./generate-payment";
 import { InvoiceReceipts, receiptPageUrl } from "./invoice-receipts";
 import { Dropdown } from "./form";
 import { Badge, Button, Card, Chip, CloseButton, Empty, Field, Input, Modal, PageHeader, Segmented, Sheet, Stat, Switch, Toast, useToast } from "./ui";
@@ -4077,6 +4077,7 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
             ? people.filter((s) => s.parentId === selectedParent.id)
             : undefined
         }
+        siblings={kind === "student" ? siblingsOf(selected, people) : undefined}
         title={kind === "parent" && selectedParent ? `Payment · ${selectedParent.name}` : undefined}
         onClose={() => setPayOpen(false)}
         onDone={async (message) => {
@@ -8195,6 +8196,7 @@ function LegacyFeesBoard() {
       <GeneratePayment
         open={Boolean(payDueStudent)}
         student={payDueStudent}
+        siblings={siblingsOf(payDueStudent, people)}
         title={payDueStudent ? `Payment · ${payDueStudent.name}` : undefined}
         onClose={() => setPayDueStudentId("")}
         onDone={async (message) => {

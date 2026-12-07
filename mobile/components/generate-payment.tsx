@@ -41,6 +41,8 @@ type StudentPay = {
   name: string;
   classId?: string;
   classLabel: string;
+  parentId?: string;
+  parent?: string;
   parentPhone?: string;
   parentEmail?: string;
   invoices?: {
@@ -67,6 +69,13 @@ export function splitPayment(months: { id: string; dueNow: number; dueAt: string
       return { id: m.id, pay, full: pay >= m.dueNow };
     })
     .filter((row) => row.pay > 0);
+}
+
+/** Brothers and sisters (same parent) who have something due, to collect with this child. */
+export function siblingsOf<T extends StudentPay>(student: StudentPay | null | undefined, people: T[]): T[] {
+  const parentId = student?.parentId || "";
+  if (!student || !parentId) return [];
+  return people.filter((row) => row.id !== student.id && row.parentId === parentId && (row.invoices ?? []).some((inv) => dueOf(inv) > 0));
 }
 
 function rupees(amount: number) {
@@ -135,6 +144,7 @@ export function GeneratePayment({
   open,
   student,
   students,
+  siblings,
   title,
   startMethod,
   onClose,
@@ -144,6 +154,8 @@ export function GeneratePayment({
   open: boolean;
   student: StudentPay | null;
   students?: StudentPay[];
+  /** Same-parent children with dues. Offered as "Also collect for …" when only `student` is given. */
+  siblings?: StudentPay[];
   title?: string;
   onClose: () => void;
   onDone: (message: string) => Promise<void> | void;
@@ -171,10 +183,13 @@ export function GeneratePayment({
     receiptNo: string;
     utr: string;
     receiptUrl: string;
+    children: { studentName: string; amount: number }[];
   }>(null);
+  const [withSiblings, setWithSiblings] = useState(false);
   const { width } = useWindowDimensions();
   const phone = width < 768;
-  const roster = students?.length ? students : student ? [student] : [];
+  const familyOffer = !students?.length && student ? (siblings ?? []).filter((row) => row.id !== student.id) : [];
+  const roster = students?.length ? students : student ? (withSiblings ? [student, ...familyOffer] : [student]) : [];
   const lead = roster[0] || null;
 
   const months: OpenMonth[] = useMemo(
@@ -217,7 +232,19 @@ export function GeneratePayment({
   const split = partPay ? splitPayment(selected, received) : [];
   const current = PAYMENT_METHODS.find((m) => m.id === method)!;
   const wa = whatsAppDigits(lead?.parentPhone);
-  const heading = title || (roster.length > 1 ? `Payment · ${roster.length} children` : lead ? `Payment · ${lead.name}` : "Payment");
+  const heading = (withSiblings ? "" : title) || (roster.length > 1 ? `Payment · ${roster.length} children` : lead ? `Payment · ${lead.name}` : "Payment");
+
+  useEffect(() => {
+    if (!open) return;
+    setWithSiblings(false);
+  }, [open, student?.id]);
+
+  useEffect(() => {
+    if (!open) return;
+    setPicked(months.map((m) => m.id));
+    setAmountText("");
+    setError("");
+  }, [open, months.length, withSiblings]);
 
   useEffect(() => {
     if (!open) return;
@@ -234,7 +261,7 @@ export function GeneratePayment({
     setShowNote(false);
     setEditBy(false);
     setDone(null);
-  }, [open, lead?.id, months.length, user?.name, startMethod]);
+  }, [open, lead?.id, user?.name, startMethod]);
 
   function toggle(id: string) {
     setPicked((ids) => (ids.includes(id) ? ids.filter((row) => row !== id) : [...ids, id]));
@@ -276,34 +303,36 @@ export function GeneratePayment({
       for (const m of selected) {
         groups.set(m.studentId, [...(groups.get(m.studentId) || []), m.id]);
       }
-      const receiptNos: string[] = [];
-      const receiptTokens: string[] = [];
-      for (const [studentId, invoiceIds] of groups) {
-        const res = await act<{ ok: true; receiptNo?: string; receiptToken?: string }>(token, "collectPartialFees", {
-          studentId,
-          invoiceIds,
-          amount: partPay ? received : undefined,
-          method,
-          reference: reference.trim() || undefined,
-          collectedBy: collectedBy.trim() || undefined,
-          notes: notes.trim() || undefined,
-          proofPath,
-        });
-        if (res?.receiptNo) receiptNos.push(res.receiptNo);
-        if (res?.receiptToken) receiptTokens.push(res.receiptToken);
-      }
-      // Receipt link (a family collection shares the first child's receipt).
-      const firstStudent = [...groups.keys()][0];
-      const receiptUrl = receiptTokens[0]
-        ? `${webOrigin()}/pay/r/${encodeURIComponent(receiptTokens[0])}`
-        : firstStudent
-          ? await receiptPdfUrl(token, groups.get(firstStudent) || []).catch(() => "")
-          : "";
-      const message = partPay
-        ? `Collected ${rupees(received)}.`
-        : selected.length === 1
-          ? "Collected 1 month."
-          : `Collected ${selected.length} months.`;
+      // Siblings paid together get one receipt (tied to their parent) covering every child's months.
+      const family = groups.size > 1;
+      const parentId = family ? roster.find((row) => groups.has(row.id))?.parentId || "" : "";
+      if (family && !parentId) throw new Error("These children are not linked to one parent.");
+      const res = await act<{ ok: true; receiptNo?: string; receiptToken?: string }>(token, "collectPartialFees", {
+        studentId: [...groups.keys()][0],
+        invoiceIds: selected.map((m) => m.id),
+        amount: partPay ? received : undefined,
+        method,
+        reference: reference.trim() || undefined,
+        collectedBy: collectedBy.trim() || undefined,
+        notes: notes.trim() || undefined,
+        proofPath,
+        parentId: parentId || undefined,
+      });
+      const receiptUrl = res?.receiptToken
+        ? `${webOrigin()}/pay/r/${encodeURIComponent(res.receiptToken)}`
+        : await receiptPdfUrl(token, selected.map((m) => m.id)).catch(() => "");
+      const children = [...groups.keys()].map((studentId) => ({
+        studentName: roster.find((row) => row.id === studentId)?.name || "",
+        amount: selected.filter((m) => m.studentId === studentId).reduce((sum, m) => sum + m.dueNow, 0),
+      }));
+      const message =
+        family
+          ? `Collected ${rupees(received)} for ${children.length} children.`
+          : partPay
+            ? `Collected ${rupees(received)}.`
+            : selected.length === 1
+              ? "Collected 1 month."
+              : `Collected ${selected.length} months.`;
       if (phone) {
         setDone({
           message,
@@ -311,9 +340,10 @@ export function GeneratePayment({
           method: current.label,
           range: payRangeLabel(selected.map((m) => m.title)),
           when: new Date().toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
-          receiptNo: receiptNos.join(", "),
+          receiptNo: res?.receiptNo || "",
           utr: reference.trim(),
           receiptUrl,
+          children,
         });
       } else {
         await onDone(message);
@@ -424,13 +454,37 @@ export function GeneratePayment({
     </View>
   );
   const manualReady = method === "RAZORPAY" || Boolean(collectedBy.trim());
+  const familyDue = familyOffer.reduce((sum, row) => sum + (row.invoices ?? []).reduce((n, inv) => n + Math.max(0, dueOf(inv)), 0), 0);
+  const familyToggle = familyOffer.length ? (
+    <Pressable
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: withSiblings }}
+      disabled={locked}
+      onPress={() => setWithSiblings((on) => !on)}
+      className={`mb-3 flex-row items-center gap-3 rounded-xl border px-3 py-2.5 ${withSiblings ? "border-[#1F45C7] bg-[#EEF3FF]" : "border-ink-200 bg-white"}`}
+    >
+      <View className={`h-5 w-5 items-center justify-center rounded-md border-2 ${withSiblings ? "border-[#1F45C7] bg-[#1F45C7]" : "border-ink-300 bg-white"}`}>
+        {withSiblings ? <Ionicons name="checkmark" size={14} color="#fff" /> : null}
+      </View>
+      <View className="min-w-0 flex-1">
+        <Text className="text-sm font-medium text-ink-900">
+          Also collect for {familyOffer.length === 1 ? "sibling" : `${familyOffer.length} siblings`}
+        </Text>
+        <Text numberOfLines={1} className="text-xs text-ink-500">
+          {familyOffer.map((row) => row.name).join(", ")} · {rupees(familyDue)} due · one receipt for all
+        </Text>
+      </View>
+      <Ionicons name="people-outline" size={18} color={withSiblings ? "#1F45C7" : "#64748b"} />
+    </Pressable>
+  ) : null;
 
   if (phone) {
+    const family = (done?.children.length || 0) > 1;
     const receiptText = done
       ? receiptMessage({
-          studentName: lead?.name || "your child",
+          studentName: family ? done.children.map((c) => c.studentName).join(", ") : lead?.name || "your child",
           amount: rupees(done.amount),
-          range: done.range,
+          range: family ? undefined : done.range,
           method: done.method,
           when: done.when,
           receiptNo: done.receiptNo,
@@ -467,13 +521,35 @@ export function GeneratePayment({
                     <Ionicons name="checkmark" size={36} color="#15803d" />
                   </View>
                   <Text className="mt-4 text-[28px] font-bold text-ink-900">{rupees(done.amount)}</Text>
-                  <Text className="mt-1 text-sm text-ink-600">received from {lead?.name}</Text>
-                  <Text className="mt-0.5 text-xs text-ink-500">
-                    {done.range} · {done.method} · {done.when}
-                  </Text>
-                  {done.receiptNo ? (
-                    <Text className="mt-1 text-xs font-semibold text-ink-700">Receipt No. {done.receiptNo}</Text>
-                  ) : null}
+                  {family ? (
+                    <>
+                      <Text className="mt-1 text-sm text-ink-600">received for {done.children.length} children</Text>
+                      <Text className="mt-0.5 text-xs text-ink-500">
+                        {done.method} · {done.when}
+                      </Text>
+                      {done.receiptNo ? (
+                        <Text className="mt-1 text-xs font-semibold text-ink-700">Receipt No. {done.receiptNo} · one receipt for all</Text>
+                      ) : null}
+                      <View className="mt-3 w-full overflow-hidden rounded-xl border border-ink-100">
+                        {done.children.map((r, i) => (
+                          <View key={`${r.studentName}-${i}`} className={`flex-row items-center gap-3 px-3 py-2.5 ${i ? "border-t border-ink-100" : ""}`}>
+                            <Text numberOfLines={1} className="min-w-0 flex-1 text-sm font-medium text-ink-900">{r.studentName}</Text>
+                            <Text className="text-sm font-semibold text-ink-900">{rupees(r.amount)}</Text>
+                          </View>
+                        ))}
+                      </View>
+                    </>
+                  ) : (
+                    <>
+                      <Text className="mt-1 text-sm text-ink-600">received from {lead?.name}</Text>
+                      <Text className="mt-0.5 text-xs text-ink-500">
+                        {done.range} · {done.method} · {done.when}
+                      </Text>
+                      {done.receiptNo ? (
+                        <Text className="mt-1 text-xs font-semibold text-ink-700">Receipt No. {done.receiptNo}</Text>
+                      ) : null}
+                    </>
+                  )}
                   <View className="mt-6 w-full gap-2">
                     {wa ? (
                       <Pressable
@@ -537,6 +613,7 @@ export function GeneratePayment({
                           </Text>
                         </View>
 
+                        {familyToggle}
                         <View className="mb-1 flex-row items-center justify-between">
                           <Text className="text-xs font-semibold uppercase tracking-wide text-ink-500">Months</Text>
                           {months.length > 1 ? (
@@ -747,6 +824,7 @@ export function GeneratePayment({
     <Modal open={open} title={heading} onClose={onClose} wide>
       {months.length ? (
         <View className="gap-4">
+          {familyToggle ? <View className="-mb-3">{familyToggle}</View> : null}
           <View className="flex-row items-center justify-between">
             <Text className="text-sm text-ink-700">Tick the months to collect.</Text>
             <Pressable
@@ -887,7 +965,7 @@ export function GeneratePayment({
             </Button>
             {method === "RAZORPAY" ? null : (
               <>
-                <Button
+                {roster.length > 1 ? null : <Button
                   variant="ghost"
                   className="px-3 py-2"
                   disabled={!lead || locked || !manualReady}
@@ -916,7 +994,7 @@ export function GeneratePayment({
                   }}
                 >
                   Collect all due
-                </Button>
+                </Button>}
                 <Button className="px-3 py-2" disabled={!selected.length || locked || !manualReady || Boolean(amountError)} onPress={collect}>
                   {collectLabel}
                 </Button>

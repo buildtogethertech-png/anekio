@@ -1530,7 +1530,7 @@ async function assetSrc(value: unknown) {
 }
 
 /** On a phone the A4 page is wider than the screen: scale it to fit (printing still uses full size). */
-const PHONE_FIT_SCRIPT = `<script>(function(){function fit(){var p=document.querySelector(".page"),w=p&&p.parentElement;if(!p)return;p.style.transform="";w.style.height="";var room=document.documentElement.clientWidth-16,s=Math.min(1,room/p.offsetWidth);if(s<1){p.style.transform="scale("+s+")";p.style.transformOrigin="top left";w.style.display="block";w.style.padding="8px";w.style.overflow="hidden";w.style.height=Math.ceil(p.offsetHeight*s+16)+"px";p.style.marginBottom="0"}else{w.style.display="";w.style.padding="";w.style.overflow=""}}addEventListener("resize",fit);addEventListener("load",fit);fit()})()</script>`;
+const PHONE_FIT_SCRIPT = `<script>(function(){function fit(){var ps=[].slice.call(document.querySelectorAll(".page")),w=ps[0]&&ps[0].parentElement;if(!w)return;ps.forEach(function(p){p.style.transform="";p.style.marginBottom=""});w.style.height="";var room=document.documentElement.clientWidth-16,s=Math.min(1,room/ps[0].offsetWidth);if(s<1){var h=0;ps.forEach(function(p){p.style.transform="scale("+s+")";p.style.transformOrigin="top left";p.style.marginBottom=(8-p.offsetHeight*(1-s))+"px";h+=Math.ceil(p.offsetHeight*s)+8});w.style.display="block";w.style.padding="8px";w.style.overflow="hidden";w.style.height=(h+8)+"px"}else{w.style.display="";w.style.padding="";w.style.overflow=""}}addEventListener("resize",fit);addEventListener("load",fit);fit()})()</script>`;
 
 /** WhatsApp button next to Download PDF: shares this page's link; #wa=<number> opens that chat directly. */
 const WHATSAPP_SHARE_SCRIPT = `<script>(function(){var a=document.getElementById("wa-share");if(!a||!/^https?:$/.test(location.protocol))return;var url=location.href.split("#")[0],m=location.hash.match(/wa=(\\d{10,13})/),n=m?m[1]:"";a.href="https://wa.me/"+n+"?text="+encodeURIComponent(a.getAttribute("data-text")+" "+url);a.hidden=false})()</script>`;
@@ -1628,8 +1628,73 @@ function placeFeePayments(layout: DocumentLayout, data: Record<string, unknown>,
   };
 }
 
+/**
+ * Receipt rows that do not fit their box (e.g. one receipt for several children): page 1 keeps as many
+ * as fit, the rest go on further pages under a "continued" line, and everything that sat under the
+ * table (totals, payment details, signature) moves to the last page.
+ */
+function paginateReceiptLines(layout: DocumentLayout, data: Record<string, unknown>, pageHeight: number): DocumentElement[][] {
+  const table = layout.elements.find((item) => item.type === "TABLE" && item.field === "fees.lines");
+  const rows = atPath(data, "fees.lines");
+  if (!table || !Array.isArray(rows) || !rows.some((row) => row && typeof row === "object" && "paidNow" in row)) return [layout.elements];
+  const mm = (pct: number) => (pct / 100) * pageHeight;
+  const pct = (value: number) => (value / pageHeight) * 100;
+  const head = 7;
+  const foot = 8.5;
+  const rowMm = (row: unknown) => ((row as Record<string, unknown> | null)?.detail ? 11 : 7.5);
+  const rowsMm = (from: number, to: number) => rows.slice(from, to).reduce<number>((sum, row) => sum + rowMm(row), 0);
+  if (head + rowsMm(0, rows.length) + foot <= mm(table.height)) return [layout.elements];
+
+  const tableBottom = table.y + table.height;
+  const below = layout.elements.filter((item) => item !== table && item.y >= tableBottom - 0.5);
+  const above = layout.elements.filter((item) => item !== table && !below.includes(item));
+  const belowTop = below.length ? Math.min(...below.map((item) => item.y)) : tableBottom;
+  const belowMm = below.length ? mm(Math.max(...below.map((item) => item.y + item.height)) - belowTop) : 0;
+  const gapMm = Math.max(3, mm(belowTop - tableBottom));
+  const marginMm = 14;
+  const continuedTopMm = 24;
+  const schoolName = String(atPath(data, "school.name") || "");
+  const number = String(atPath(data, "document.number") || "");
+
+  const pages: DocumentElement[][] = [];
+  let start = 0;
+  while (start < rows.length || !pages.length) {
+    const first = !pages.length;
+    const topMm = first ? mm(table.y) : continuedTopMm;
+    const room = pageHeight - topMm - marginMm;
+    let end = start;
+    let used = head + foot;
+    while (end < rows.length && used + rowMm(rows[end]) <= room) used += rowMm(rows[end++]);
+    if (end === start) end = Math.min(rows.length, start + 1);
+    const done = end >= rows.length && head + rowsMm(start, end) + foot + gapMm + belowMm <= room;
+    const tableMm = head + rowsMm(start, end) + foot;
+    const page: DocumentElement[] = first
+      ? [...above]
+      : [{ id: `continued-${pages.length}`, type: "TEXT", x: table.x, y: pct(12), width: table.width, height: pct(7), value: [schoolName, number ? `Receipt ${number}` : "", "continued"].filter(Boolean).join(" · "), fontSize: 10, fontWeight: "bold", color: "#475569" }];
+    page.push({ ...table, id: `${table.id}-p${pages.length + 1}`, y: pct(topMm), height: pct(tableMm), value: `rows:${start}:${end}:${end >= rows.length ? 1 : 0}` });
+    if (done) {
+      const dy = pct(topMm + tableMm + gapMm) - belowTop;
+      page.push(...below.map((item) => ({ ...item, y: item.y + dy })));
+    }
+    pages.push(page);
+    start = end;
+    if (start >= rows.length && !done) {
+      // Rows are all placed but the totals block needs a page of its own.
+      pages.push([
+        { id: `continued-${pages.length}`, type: "TEXT", x: table.x, y: pct(12), width: table.width, height: pct(7), value: [schoolName, number ? `Receipt ${number}` : "", "continued"].filter(Boolean).join(" · "), fontSize: 10, fontWeight: "bold", color: "#475569" },
+        ...below.map((item) => ({ ...item, y: item.y - belowTop + pct(continuedTopMm) })),
+      ]);
+      break;
+    }
+  }
+  return pages.map((page, index) => [
+    ...page,
+    { id: `page-no-${index + 1}`, type: "TEXT", x: table.x, y: 100 - pct(9), width: table.width, height: pct(5), value: `Page ${index + 1} of ${pages.length}`, fontSize: 8, align: "right", color: "#94A3B8" },
+  ]);
+}
+
 /** Receipt rows: what the money was for (with the fee heads under it), what this receipt paid, what is left. */
-function receiptLinesHtml(rows: Record<string, unknown>[], headerColor: string, total: string) {
+function receiptLinesHtml(rows: Record<string, unknown>[], headerColor: string, total: string, continued = false) {
   const light = isLightColor(headerColor);
   const head = (label: string, cls = "") =>
     `<th class="${cls}" style="position:relative;overflow:hidden;color:${light ? "#334155" : "#fff"};${printFillStyle(headerColor)}">${printFillLayer(headerColor)}<span style="position:relative;z-index:1">${label}</span></th>`;
@@ -1640,7 +1705,10 @@ function receiptLinesHtml(rows: Record<string, unknown>[], headerColor: string, 
     )
     .join("");
   const table = `<table><thead><tr>${head("For")}${head("Paid now", "amt")}${head("Balance", "amt")}</tr></thead><tbody>${body}</tbody></table>`;
-  return `<div class="framed-table"><div>${table}</div><div class="table-total"><span>Total received</span><b>${escapeHtml(total)}</b></div></div>`;
+  const footer = continued
+    ? `<div class="table-total" style="justify-content:flex-end;color:#64748B;font-size:9px;font-weight:600">Continued on next page</div>`
+    : `<div class="table-total"><span>Total received</span><b>${escapeHtml(total)}</b></div>`;
+  return `<div class="framed-table"><div>${table}</div>${footer}</div>`;
 }
 
 function attendanceBarHtml(value: unknown) {
@@ -2294,7 +2362,8 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     };
   }
   if (admitDoc) data = admitCardData(data);
-  const content = (await Promise.all(layout.elements.map(async (item) => {
+  const pages = feeDoc ? paginateReceiptLines(layout, data, pageHeight) : [layout.elements];
+  const pageContents = await Promise.all(pages.map(async (pageElements) => (await Promise.all(pageElements.map(async (item) => {
     const maxFont = Math.max(7, Math.round((item.height / 100) * pageHeight * 3.2));
     const fontSize = Math.min(item.fontSize || 14, maxFont);
     const base = `position:absolute;left:${item.x}%;top:${item.y}%;width:${item.width}%;height:${item.height}%;font-size:${fontSize}px;font-weight:${item.fontWeight || "normal"};text-align:${item.align || "left"};color:${item.color || "#102a43"};overflow:hidden;box-sizing:border-box;`;
@@ -2352,7 +2421,9 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
         return `<div style="${base}">${marksBarsHtml(tableRows, item.background || "#0F1E3D", rowMm)}</div>`;
       }
       if (feeDoc && item.field === "fees.lines" && Array.isArray(tableRows) && tableRows.some((row) => row && typeof row === "object" && "paidNow" in row)) {
-        return `<div style="${base}">${receiptLinesHtml(tableRows as Record<string, unknown>[], item.background || "#2563EB", linesTotal)}</div>`;
+        const slice = /^rows:(\d+):(\d+):([01])$/.exec(String(item.value || ""));
+        const shown = slice ? tableRows.slice(Number(slice[1]), Number(slice[2])) : tableRows;
+        return `<div style="${base}">${receiptLinesHtml(shown as Record<string, unknown>[], item.background || "#2563EB", linesTotal, slice?.[3] === "0")}</div>`;
       }
       const tableClass = admitDoc && item.field === "exam.schedule" ? `admit-table${Array.isArray(tableRows) && tableRows.length > 6 ? " tight" : ""}` : "";
       return `<div class="${tableClass}" style="${base}">${tableHtml(tableRows, item.label || "Table", item.background || "#2563EB", linesTotal ? { label: "Total", value: linesTotal } : undefined)}</div>`;
@@ -2393,9 +2464,9 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     const wrap = item.height >= 4 ? "pre-wrap" : "nowrap";
     const fill = background ? `${printFillStyle(background)}overflow:hidden;` : "";
     return `<div style="${base}display:flex;align-items:center;justify-content:${justify};padding:0 2px;line-height:1.15;white-space:${wrap};${fill}${item.borderColor ? `border:1px solid ${item.borderColor};` : ""}color:${color}">${background ? printFillLayer(background) : ""}<span style="position:relative;z-index:1">${escapeHtml(display)}</span></div>`;
-  }))).join("");
+  }))).join("")));
   const previewScale = pageSize === "CR80" ? 3.2 : 1;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(atPath(data, "document.number"))}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet"><style>@page{size:${pageWidth}mm ${pageHeight}mm;margin:0}html,body,.page,table,th,td,div,span,svg{${PRINT_COLOR_CSS}}body{margin:0;background:#e8edf2;font-family:Inter,system-ui,"Segoe UI",sans-serif;color:#0f172a}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:#eef2f7}.page-wrap{display:flex;justify-content:center;padding:24px}.page{position:relative;flex-shrink:0;width:${pageWidth}mm;height:${pageHeight}mm;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;transform:scale(${previewScale});transform-origin:top center;margin-bottom:${pageSize === "CR80" ? "260px" : "24px"}}table{width:100%;height:auto;border-collapse:collapse;font-size:inherit}th{color:#fff;padding:6px 8px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border:none;text-align:left}td{padding:5px 8px;border-bottom:1px solid #E2E8F0;color:#0f172a;font-weight:600;vertical-align:middle}td.num,th.num{text-align:center}td.amt,th.amt{text-align:right;font-variant-numeric:tabular-nums}.admit-table table{border:1px solid #E2E8F0}.admit-table th{padding:5px 8px;font-size:7px}.admit-table td{padding:6px 8px;border-right:1px solid #EEF2F7}.admit-table td:last-child{width:22%}.admit-table th:first-child,.admit-table td:first-child{width:24%;white-space:nowrap}.admit-table.tight td{padding:3px 8px;font-size:8px}.framed-table{display:flex;flex-direction:column;justify-content:space-between;height:100%;box-sizing:border-box;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden}.framed-table th{padding:7px 10px}.framed-table td{padding:6px 10px}.table-total{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-top:1px solid #CBD5E1;font-size:11px;color:#0F172A;font-weight:700;font-variant-numeric:tabular-nums}.table-total b{font-size:12px}.framed-table.pay-box{justify-content:flex-start}.pay-box td{padding:4px 10px;font-weight:500;color:#334155}.pay-box tr:last-child td{border-bottom:none}.bars-table{height:100%;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;box-sizing:border-box}.bars-table table{height:auto}.bars-table th{height:8mm;padding:0 12px;font-size:8px}.bars-table td{padding:0 12px;border-bottom:1px solid #EEF2F7;font-size:12px}.bars-table tr:last-child td{border-bottom:none}.bars-table td.sub{font-weight:700;color:#0F1E3D;width:28%}.bars-table td.mk,.bars-table th.mk{width:15%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bars-table td.mk b{font-size:14px;color:#0F1E3D}.bars-table td.mk .of{color:#94A3B8;font-weight:600}.bars-table td.bar,.bars-table th.bar{width:46%;padding-left:20px}.bars-table .barline{display:flex;align-items:center;gap:10px}.bars-table .track{position:relative;flex:1;height:8px;border-radius:99px;overflow:hidden}.bars-table .pc{width:40px;text-align:right;color:#475569;font-variant-numeric:tabular-nums;font-size:10px;font-weight:700}.bars-table .fill{position:relative;height:100%;border-radius:99px;overflow:hidden;z-index:1}.bars-table td.gr,.bars-table th.gr{width:11%;text-align:center}.bars-table .chip{position:relative;display:inline-block;min-width:26px;padding:2px 8px;border-radius:99px;overflow:hidden;font-weight:800;font-size:10px}.empty-table{border:1px dashed #E2E8F0;border-radius:8px;padding:8px;color:#64748b;font-size:8px}.toolbar button{font:600 14px Inter,system-ui,sans-serif;padding:10px 20px;border:0;border-radius:999px;background:#1E2A44;color:#fff;cursor:pointer;box-shadow:0 1px 3px #0f172a33}.toolbar{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.toolbar .wa{display:inline-flex;align-items:center;gap:6px;font:600 14px Inter,system-ui,sans-serif;padding:10px 18px;border-radius:999px;background:#16A34A;color:#fff;text-decoration:none;box-shadow:0 1px 3px #0f172a33}.toolbar .wa[hidden]{display:none}@media print{html,body,.page,*{${PRINT_COLOR_CSS_IMPORTANT}}body{background:white}.toolbar{display:none}.page-wrap{display:block !important;padding:0 !important;height:auto !important;overflow:visible !important}.page{margin:0;box-shadow:none;transform:none !important}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download PDF</button><a id="wa-share" class="wa" target="_blank" rel="noopener" hidden data-text="${escapeHtml(shareLine)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3Z"/></svg>WhatsApp</a></div><div class="page-wrap"><main class="page">${content}</main></div>${pageSize === "CR80" ? "" : PHONE_FIT_SCRIPT}${WHATSAPP_SHARE_SCRIPT}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(atPath(data, "document.number"))}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet"><style>@page{size:${pageWidth}mm ${pageHeight}mm;margin:0}html,body,.page,table,th,td,div,span,svg{${PRINT_COLOR_CSS}}body{margin:0;background:#e8edf2;font-family:Inter,system-ui,"Segoe UI",sans-serif;color:#0f172a}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:#eef2f7}.page-wrap{display:flex;flex-direction:column;align-items:center;padding:24px}.page{position:relative;flex-shrink:0;width:${pageWidth}mm;height:${pageHeight}mm;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;transform:scale(${previewScale});transform-origin:top center;margin-bottom:${pageSize === "CR80" ? "260px" : "24px"}}table{width:100%;height:auto;border-collapse:collapse;font-size:inherit}th{color:#fff;padding:6px 8px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border:none;text-align:left}td{padding:5px 8px;border-bottom:1px solid #E2E8F0;color:#0f172a;font-weight:600;vertical-align:middle}td.num,th.num{text-align:center}td.amt,th.amt{text-align:right;font-variant-numeric:tabular-nums}.admit-table table{border:1px solid #E2E8F0}.admit-table th{padding:5px 8px;font-size:7px}.admit-table td{padding:6px 8px;border-right:1px solid #EEF2F7}.admit-table td:last-child{width:22%}.admit-table th:first-child,.admit-table td:first-child{width:24%;white-space:nowrap}.admit-table.tight td{padding:3px 8px;font-size:8px}.framed-table{display:flex;flex-direction:column;justify-content:space-between;height:100%;box-sizing:border-box;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden}.framed-table th{padding:7px 10px}.framed-table td{padding:6px 10px}.table-total{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-top:1px solid #CBD5E1;font-size:11px;color:#0F172A;font-weight:700;font-variant-numeric:tabular-nums}.table-total b{font-size:12px}.framed-table.pay-box{justify-content:flex-start}.pay-box td{padding:4px 10px;font-weight:500;color:#334155}.pay-box tr:last-child td{border-bottom:none}.bars-table{height:100%;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;box-sizing:border-box}.bars-table table{height:auto}.bars-table th{height:8mm;padding:0 12px;font-size:8px}.bars-table td{padding:0 12px;border-bottom:1px solid #EEF2F7;font-size:12px}.bars-table tr:last-child td{border-bottom:none}.bars-table td.sub{font-weight:700;color:#0F1E3D;width:28%}.bars-table td.mk,.bars-table th.mk{width:15%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bars-table td.mk b{font-size:14px;color:#0F1E3D}.bars-table td.mk .of{color:#94A3B8;font-weight:600}.bars-table td.bar,.bars-table th.bar{width:46%;padding-left:20px}.bars-table .barline{display:flex;align-items:center;gap:10px}.bars-table .track{position:relative;flex:1;height:8px;border-radius:99px;overflow:hidden}.bars-table .pc{width:40px;text-align:right;color:#475569;font-variant-numeric:tabular-nums;font-size:10px;font-weight:700}.bars-table .fill{position:relative;height:100%;border-radius:99px;overflow:hidden;z-index:1}.bars-table td.gr,.bars-table th.gr{width:11%;text-align:center}.bars-table .chip{position:relative;display:inline-block;min-width:26px;padding:2px 8px;border-radius:99px;overflow:hidden;font-weight:800;font-size:10px}.empty-table{border:1px dashed #E2E8F0;border-radius:8px;padding:8px;color:#64748b;font-size:8px}.toolbar button{font:600 14px Inter,system-ui,sans-serif;padding:10px 20px;border:0;border-radius:999px;background:#1E2A44;color:#fff;cursor:pointer;box-shadow:0 1px 3px #0f172a33}.toolbar{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.toolbar .wa{display:inline-flex;align-items:center;gap:6px;font:600 14px Inter,system-ui,sans-serif;padding:10px 18px;border-radius:999px;background:#16A34A;color:#fff;text-decoration:none;box-shadow:0 1px 3px #0f172a33}.toolbar .wa[hidden]{display:none}@media print{html,body,.page,*{${PRINT_COLOR_CSS_IMPORTANT}}body{background:white}.toolbar{display:none}.page-wrap{display:block !important;padding:0 !important;height:auto !important;overflow:visible !important}.page{margin:0 !important;box-shadow:none;transform:none !important;break-after:page}.page:last-child{break-after:auto}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download PDF</button><a id="wa-share" class="wa" target="_blank" rel="noopener" hidden data-text="${escapeHtml(shareLine)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3Z"/></svg>WhatsApp</a></div><div class="page-wrap">${pageContents.map((content) => `<main class="page">${content}</main>`).join("")}</div>${pageSize === "CR80" ? "" : PHONE_FIT_SCRIPT}${WHATSAPP_SHARE_SCRIPT}</body></html>`;
 }
 
 function schoolContactLine(school: Record<string, unknown>) {
@@ -3129,12 +3200,23 @@ export async function renderActivePaymentReceiptTemplateHtml(token: string, rece
         .filter((row) => row.paid > 0)
     : [{ invoice, paid: paidAmount }];
   const receivedAt = latestPayment?.paidAt || new Date();
+  // One receipt for several children (siblings paid together): name each child on their months.
+  const children = receiptId
+    ? await prisma.student.findMany({
+        where: { feeInvoices: { some: { payments: { some: { receiptId } } } } },
+        include: { class: true },
+        orderBy: { name: "asc" },
+      })
+    : [];
+  const family = children.length > 1;
+  const childName = new Map(children.map((child) => [child.id, child.name]));
   const receiptRows = paidInvoices.map((row) => {
     const statement = invoiceFeeStatement(row.invoice);
     const earlier = row.invoice.payments
       .filter((payment) => +payment.paidAt < +receivedAt && (receiptId ? payment.receiptId !== receiptId : true))
       .reduce((sum, payment) => sum + payment.amount, 0);
     return {
+      child: family ? childName.get(row.invoice.studentId) || "" : "",
       invoice: row.invoice.id.slice(-8).toUpperCase(),
       title: row.invoice.title,
       period: row.invoice.period || row.invoice.id,
@@ -3145,9 +3227,9 @@ export async function renderActivePaymentReceiptTemplateHtml(token: string, rece
       heads: statement.lines.map((line) => `${line.label} ${formatInr(line.value)}`).join(", "),
     };
   });
-  receiptRows.sort((a, b) => a.period.localeCompare(b.period));
+  receiptRows.sort((a, b) => a.child.localeCompare(b.child) || a.period.localeCompare(b.period));
   const lines = receiptRows.map((row) => ({
-    for: receiptRowLabel(row),
+    for: row.child ? `${row.child} · ${receiptRowLabel(row)}` : receiptRowLabel(row),
     detail: [row.heads, `Invoice ${row.invoice}`, row.earlier > 0 ? `${formatInr(row.earlier)} paid earlier` : ""].filter(Boolean).join(" · "),
     paidNow: formatInr(row.paid),
     balance: formatInr(row.balance),
@@ -3157,10 +3239,12 @@ export async function renderActivePaymentReceiptTemplateHtml(token: string, rece
     school,
     student: {
       id: invoice.student.id,
-      name: invoice.student.name,
-      admissionNo: invoice.student.admissionNo,
-      rollNo: activeRollNumber(invoice.student) || "",
-      classLabel: `${invoice.student.class.name}-${invoice.student.class.section}`,
+      name: family ? children.map((child) => child.name).join(", ") : invoice.student.name,
+      admissionNo: family ? children.map((child) => child.admissionNo).join(", ") : invoice.student.admissionNo,
+      rollNo: family ? "" : activeRollNumber(invoice.student) || "",
+      classLabel: family
+        ? children.map((child) => `${child.class.name}-${child.class.section}`).join(", ")
+        : `${invoice.student.class.name}-${invoice.student.class.section}`,
       parent: invoice.student.parent?.user.name || "",
       parentPhone: invoice.student.parent?.phone || invoice.student.parent?.user.phone || "",
     },

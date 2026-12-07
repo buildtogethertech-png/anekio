@@ -4,6 +4,7 @@ import bcrypt from "bcryptjs";
 import { randomUUID } from "node:crypto";
 import { FeeLineKind, InvoiceStatus, PaperType, PathTag } from "@prisma/client";
 import { sendAisensyWhatsApp, getAisensyConfig } from "./aisensy";
+import { classLabel, notifyReceiptOnWhatsApp, schoolWhatsApp, sendSchoolFeeDue } from "./school-whatsapp";
 import { can, type AccessUser } from "./permissions";
 import { prisma } from "./prisma";
 import { buildCollectionSeries, collectionWindow } from "./desk";
@@ -344,7 +345,7 @@ async function deliverFeeReminder(invoiceId: string) {
   const invoice = await prisma.feeInvoice.findUnique({
     where: { id: invoiceId },
     include: {
-      student: { include: { parent: { include: { user: true } } } },
+      student: { include: { class: true, parent: { include: { user: true } } } },
       payments: true,
     },
   });
@@ -359,19 +360,31 @@ async function deliverFeeReminder(invoiceId: string) {
     await prisma.feeInvoice.update({ where: { id: invoice.id }, data: { shareToken: token } });
   }
   const payUrl = feePayUrl(token);
-  const [whatsapp, email] = await Promise.all([getAisensyConfig(), getResendConfig()]);
-  if (!whatsapp.configured && !email.configured) {
+  const [whatsapp, email, own] = await Promise.all([getAisensyConfig(), getResendConfig(), schoolWhatsApp()]);
+  if (!own && !whatsapp.configured && !email.configured) {
     throw new Error("Connect WhatsApp in School settings or configure platform email in Anekio Admin → Email delivery.");
   }
   const sent: string[] = [];
   const errors: string[] = [];
-  if (whatsapp.configured) {
+  if (own || whatsapp.configured) {
     try {
-      await sendAisensyWhatsApp({
-        phone: parent.phone,
-        userName: parent.user.name || invoice.student.name,
-        params: [invoice.student.name, invoice.title, String(dueNow), payUrl],
-      });
+      if (own) {
+        await sendSchoolFeeDue({
+          phone: parent.phone,
+          parentName: parent.user.name || "Parent",
+          studentName: invoice.student.name,
+          classLabel: classLabel(invoice.student.class),
+          range: invoice.title,
+          amount: dueNow,
+          payUrl,
+        });
+      } else {
+        await sendAisensyWhatsApp({
+          phone: parent.phone,
+          userName: parent.user.name || invoice.student.name,
+          params: [invoice.student.name, invoice.title, String(dueNow), payUrl],
+        });
+      }
       sent.push("WhatsApp");
     } catch (err) {
       errors.push(err instanceof Error ? err.message : "WhatsApp failed");
@@ -438,6 +451,7 @@ export async function collectAllStudentFeesCore(
     notes: String(input.notes || "").trim() || "Full payment",
   });
   if (duplicate) throw new Error(`This UTR / reference is already on receipt ${receipt.receiptNo}`);
+  void notifyReceiptOnWhatsApp(receipt.id);
   return { receiptNo: receipt.receiptNo, receiptId: receipt.id, receiptToken: receipt.shareToken };
 }
 

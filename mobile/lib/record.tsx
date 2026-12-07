@@ -860,6 +860,8 @@ export type RecordPayload = {
     holidays?: { id: string; sessionId?: string; date: string; name: string }[];
     policy?: { bands: { min: number; grade: string }[]; passPercent: number; showRank: boolean; reportCardPaidMonths?: number; reportCardUnpaidMonths?: number; admitCardPendingMonths?: number };
     plan?: { id: string; name: string; kind: string; weight: number; maxMarks: number; expectedPeriod?: string }[];
+    /** Anekio Admin switched on WhatsApp from the school's own number (Beta). */
+    whatsappBeta?: boolean;
     documentsReady?: {
       feeInvoice: boolean;
       paymentReceipt: boolean;

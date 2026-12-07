@@ -80,6 +80,8 @@ export type ReceiptInput = {
   paidAt?: Date;
   /** Gateways: keep up to what is due instead of refusing a larger amount. */
   capAtDue?: boolean;
+  /** Invoices of several children of this parent: one receipt for all of them. */
+  parentId?: string | null;
 };
 
 const receiptWithAllocations = { allocations: { orderBy: { paidAt: "asc" } } } satisfies Prisma.FeeReceiptInclude;
@@ -101,13 +103,23 @@ export async function recordReceipt(input: ReceiptInput): Promise<{ receipt: Fee
     });
     if (ids.length && invoices.length !== ids.length) throw new Error("Invoice missing");
     if (!invoices.length) throw new Error("Nothing due for this student");
-    const studentId = invoices[0].studentId;
-    if (input.studentId && input.studentId !== studentId) throw new Error("Invoice belongs to another student");
-    if (invoices.some((inv) => inv.studentId !== studentId)) throw new Error("One receipt is for one student");
+    const studentIds = [...new Set(invoices.map((inv) => inv.studentId))];
+    if (input.studentId && !studentIds.includes(input.studentId)) throw new Error("Invoice belongs to another student");
+    const studentId = input.studentId || invoices[0].studentId;
+    let parentId: string | null = null;
+    if (studentIds.length > 1) {
+      // Brothers and sisters paid together: one receipt for all of them, tied to their parent.
+      if (!input.parentId) throw new Error("One receipt is for one student");
+      const children = await tx.student.findMany({ where: { id: { in: studentIds } }, select: { parentId: true } });
+      if (children.length !== studentIds.length || children.some((child) => child.parentId !== input.parentId)) {
+        throw new Error("These children do not have the same parent");
+      }
+      parentId = input.parentId;
+    }
     if (reference && input.method !== PaymentMethod.CASH) {
-      // A family gateway payment makes one receipt per child with the same reference.
+      // Older family gateway payments made one receipt per child with the same reference.
       const dup = await tx.feeReceipt.findFirst({
-        where: { reference, method: input.method, status: "ACTIVE", studentId },
+        where: { reference, method: input.method, status: "ACTIVE", studentId: { in: studentIds } },
         include: receiptWithAllocations,
       });
       if (dup) return { receipt: dup, duplicate: true };
@@ -148,6 +160,7 @@ export async function recordReceipt(input: ReceiptInput): Promise<{ receipt: Fee
       data: {
         orgId,
         studentId,
+        parentId,
         receiptNo: await nextReceiptNo(tx, orgId, paidAt),
         amount,
         method: input.method,
@@ -219,7 +232,7 @@ export async function recordLedgerPayment(data: {
   return receipt.allocations.find((row) => row.invoiceId === data.invoiceId) || receipt.allocations[0];
 }
 
-/** Several months paid at once through a gateway: one receipt per child for all of their months. */
+/** Several months paid at once through a gateway: one receipt for all of them (siblings share it). */
 export async function settleMonthPayments(opts: {
   invoiceIds: string[];
   amount: number;
@@ -234,7 +247,7 @@ export async function settleMonthPayments(opts: {
   if (existing.length) return existing.flatMap((r) => r.allocations);
   const invoices = await prisma.feeInvoice.findMany({
     where: { id: { in: [...new Set(opts.invoiceIds.filter(Boolean))] } },
-    include: { payments: true },
+    include: { payments: true, student: { select: { parentId: true } } },
   });
   const open = invoices
     .map((inv) => ({ inv, dueNow: invoiceBalance(inv).dueNow }))
@@ -243,6 +256,20 @@ export async function settleMonthPayments(opts: {
   const expected = open.reduce((sum, row) => sum + row.dueNow, 0);
   if (Math.abs(expected - opts.amount) > 1) {
     throw new Error("Paid amount does not match the selected months");
+  }
+  const parentIds = [...new Set(open.map((row) => row.inv.student.parentId))];
+  if (parentIds.length === 1 && parentIds[0]) {
+    const { receipt } = await recordReceipt({
+      studentId: open[0].inv.studentId,
+      invoiceIds: open.map((row) => row.inv.id),
+      amount: expected,
+      method: opts.method,
+      reference: opts.reference,
+      notes: opts.notes,
+      capAtDue: true,
+      parentId: parentIds[0],
+    });
+    return receipt.allocations;
   }
   const byStudent = new Map<string, typeof open>();
   for (const row of open) byStudent.set(row.inv.studentId, [...(byStudent.get(row.inv.studentId) || []), row]);

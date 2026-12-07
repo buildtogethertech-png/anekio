@@ -8,7 +8,7 @@ import { Redirect, useRouter } from "expo-router";
 import { BackHandler, Image, Keyboard, KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { Button, Input } from "../components/ui";
-import { apiBase, webOrigin } from "../lib/api";
+import { apiBase, networkErrorMessage, webOrigin } from "../lib/api";
 import { marketingOrigin } from "../lib/marketing-origin";
 import { useSession, type AuthAccountChoice } from "../lib/session";
 
@@ -37,7 +37,7 @@ async function startTrial(input: {
       body: JSON.stringify(input),
     });
   } catch {
-    throw new Error("Can't reach the API. Keep npm run api running.");
+    throw new Error(networkErrorMessage(url));
   }
   const data = (await res.json().catch(() => ({}))) as {
     error?: string;
