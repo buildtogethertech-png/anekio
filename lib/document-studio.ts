@@ -2307,6 +2307,11 @@ function pageDimensions(pageSize: string, orientation: string) {
   return orientation === "LANDSCAPE" ? [size[1], size[0]] : size;
 }
 
+/** Renders an issued document again from its saved data with the current renderer, keeping its number and QR. */
+export function rerenderIssuedDocumentHtml(row: { dataJson: string; verifyToken: string; templateVersion: { layoutJson: string; pageSize: string; orientation: string } }) {
+  return renderIssuedHtml(parseDocumentLayout(row.templateVersion.layoutJson), safeObject(row.dataJson), `${publicOrigin()}/verify/${row.verifyToken}`, row.templateVersion.pageSize, row.templateVersion.orientation);
+}
+
 async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unknown>, verifyUrl: string, pageSize: string, orientation: string) {
   const [pageWidth, pageHeight] = pageDimensions(pageSize, orientation);
   const docType = String(atPath(data, "document.type") || "");
