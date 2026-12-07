@@ -11,6 +11,7 @@ import {
   attachedZoneForDocumentType,
   documentModuleOwner,
   examReleaseUsesTemplate,
+  admitCardData,
 } from "../../lib/document-studio";
 
 describe("document studio library", () => {
@@ -176,6 +177,14 @@ describe("document studio library", () => {
     expect(layout.elements.some((item) => item.type === "PHOTO")).toBe(true);
     expect(layout.elements.some((item) => item.type === "VERIFY_QR")).toBe(true);
     expect(layout.elements.find((item) => item.id === "title")?.fontSize).toBeGreaterThanOrEqual(14);
+  });
+
+  it("prints admit card exam dates with the session year, never 2001", () => {
+    const rows = (schedule: Record<string, string>[]) =>
+      ((admitCardData({ school: { sessionStart: "2026-04-01", sessionEnd: "2027-03-31" }, exam: { schedule } }).exam as { schedule: { Date: string }[] }).schedule).map((row) => row.Date);
+    expect(rows([{ subject: "English", date: "2026-12-08" }])).toEqual(["Tue, 08 Dec 2026"]);
+    expect(rows([{ subject: "English", date: "8 Dec" }, { subject: "Hindi", date: "12 Feb" }])).toEqual(["Tue, 08 Dec 2026", "Fri, 12 Feb 2027"]);
+    expect(rows([{ Subject: "English", Date: "11 Sep 2026" }])).toEqual(["Fri, 11 Sep 2026"]);
   });
 
   it("keeps navy fills on the consolidated report so print matches the screen design", () => {

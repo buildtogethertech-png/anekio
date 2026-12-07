@@ -529,7 +529,7 @@ export function ExamsBoard() {
             classLabel,
             schedule: series.exams.map((exam) => ({
               subject: subjectLabel(exam.subject),
-              date: prettyDay(exam.date),
+              date: day(exam.date),
               startTime: exam.startTime || "",
               endTime: exam.endTime || "",
             })),

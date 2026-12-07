@@ -2167,7 +2167,7 @@ function clockParts(value: string) {
 }
 
 /** Normalises exam.schedule rows to Date · Subject · Time · Invigilator sign, and fills admit.* helpers. */
-function admitCardData(data: Record<string, unknown>): Record<string, unknown> {
+export function admitCardData(data: Record<string, unknown>): Record<string, unknown> {
   const obj = (key: string) => ((data[key] && typeof data[key] === "object" ? data[key] : {}) as Record<string, unknown>);
   const str = (value: unknown) => (typeof value === "string" || typeof value === "number" ? String(value) : "");
   const school = { ...obj("school") };
@@ -2178,10 +2178,20 @@ function admitCardData(data: Record<string, unknown>): Record<string, unknown> {
     for (const key of Object.keys(row)) if (names.includes(key.toLowerCase().replace(/[^a-z]/g, ""))) return str(row[key]);
     return "";
   };
+  const sessionStart = str(school.sessionStart);
+  const sessionYear = Number(sessionStart.slice(0, 4)) || parseInt(str(school.academicYear), 10) || new Date().getFullYear();
+  const sessionMonth = /^\d{4}-\d{2}/.test(sessionStart) ? Number(sessionStart.slice(5, 7)) - 1 : 3;
+  // Older cards saved dates like "8 Dec" with no year, which Date.parse reads as 2001: take the year from the session.
+  const withYear = (value: string) => {
+    if (!value || /\d{4}/.test(value) || /^[A-Za-z]{3},/.test(value)) return value;
+    const probe = new Date(Date.parse(`${value} 2000`));
+    if (!Number.isFinite(probe.getTime())) return value;
+    return `${value} ${probe.getMonth() >= sessionMonth ? sessionYear : sessionYear + 1}`;
+  };
   let earliest: number | null = null;
   const rows = (Array.isArray(exam.schedule) ? exam.schedule : []).filter((row) => row && typeof row === "object") as Record<string, unknown>[];
   exam.schedule = rows.map((row) => {
-    const rawDate = pick(row, "date", "day", "examdate");
+    const rawDate = withYear(pick(row, "date", "day", "examdate"));
     const parsed = Date.parse(rawDate);
     const date = Number.isFinite(parsed) && !/^[A-Za-z]{3},/.test(rawDate)
       ? (() => {
