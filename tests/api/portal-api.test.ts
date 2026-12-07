@@ -1534,6 +1534,47 @@ describe("Express portal API", () => {
     expect(await prisma.documentEvent.count({ where: { issuedDocumentId: issued.body.id } })).toBe(2);
   });
 
+  it("replaces a student's earlier admit card when the exam's admit cards are generated again", async () => {
+    const session = await login(fixture.users.office.email);
+    const auth = { Authorization: `Bearer ${session.body.token}` };
+    const saved = await request(app)
+      .post("/api/v1/act")
+      .set(auth)
+      .send({
+        op: "saveDocumentTemplate",
+        type: "ADMIT_CARD",
+        name: "Fixture admit card",
+        pageSize: "A5",
+        orientation: "LANDSCAPE",
+        layout: { elements: [{ id: "name", type: "FIELD", x: 10, y: 20, width: 50, height: 10, field: "student.name" }] },
+      });
+    expect(saved.status).toBe(200);
+    const templateId = saved.body.template.id;
+    expect((await request(app).post("/api/v1/act").set(auth).send({ op: "publishDocumentTemplate", id: templateId })).status).toBe(200);
+    const subject = (seriesId: string) => ({
+      subjectType: "STUDENT",
+      subjectId: "student-admit-regen",
+      subjectLabel: "Regen Student",
+      data: { school: { name: "Fixture Academy" }, student: { name: "Regen Student" }, exam: { name: "Unit Test", seriesId, schedule: [] } },
+    });
+    const issue = (seriesId: string) =>
+      request(app).post("/api/v1/act").set(auth).send({ op: "issueDocumentBatch", templateId, blockIfPendingMonths: 0, subjects: [subject(seriesId)] });
+
+    const first = await issue("series-regen-a");
+    expect(first.status).toBe(200);
+    const otherExam = await issue("series-regen-b");
+    expect(otherExam.status).toBe(200);
+    const again = await issue("series-regen-a");
+    expect(again.status).toBe(200);
+
+    const firstId = first.body.issued[0].id;
+    const againId = again.body.issued[0].id;
+    expect(await prisma.issuedDocument.findUnique({ where: { id: firstId } })).toMatchObject({ status: "SUPERSEDED" });
+    expect(await prisma.issuedDocument.findUnique({ where: { id: againId } })).toMatchObject({ status: "VALID", supersedesId: firstId });
+    expect(await prisma.issuedDocument.findUnique({ where: { id: otherExam.body.issued[0].id } })).toMatchObject({ status: "VALID" });
+    expect(await prisma.documentEvent.count({ where: { issuedDocumentId: firstId, action: "SUPERSEDED" } })).toBe(1);
+  });
+
   it("issues opaque student ID QRs and keeps attendance behind attendance.mark", async () => {
     const session = await login(fixture.users.office.email);
     const auth = { Authorization: `Bearer ${session.body.token}` };

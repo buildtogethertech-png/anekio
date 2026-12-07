@@ -3446,14 +3446,24 @@ export async function issueDocumentBatchCore(user: AccessUser, input: Record<str
           continue;
         }
       }
-      issued.push(await issueDocumentCore(user, {
+      const earlier = resolved.type === "ADMIT_CARD" && isStudent ? await earlierExamAdmitCards(user, String(row.subjectId || ""), row.data) : [];
+      const next = await issueDocumentCore(user, {
         templateId: resolved.id,
         subjectType: row.subjectType || input.subjectType || "STUDENT",
         subjectId: row.subjectId,
         subjectLabel: row.subjectLabel,
         data: row.data,
         batchId,
-      }));
+        supersedesId: earlier[0] || "",
+      });
+      if (earlier.length) {
+        const reason = "Replaced when admit cards were generated again for this exam.";
+        await prisma.$transaction([
+          prisma.issuedDocument.updateMany({ where: { id: { in: earlier } }, data: { status: "SUPERSEDED", statusReason: reason } }),
+          ...earlier.map((id) => prisma.documentEvent.create({ data: { issuedDocumentId: id, action: "SUPERSEDED", actorId: user.id, reason, metadataJson: JSON.stringify({ replacementId: next.id, batchId }) } })),
+        ]);
+      }
+      issued.push(next);
     } catch (error) {
       blocked.push({ subjectId: String(row.subjectId || ""), subjectLabel: String(row.subjectLabel || "Student"), error: error instanceof Error ? error.message : "Could not issue document." });
     }
@@ -3461,6 +3471,25 @@ export async function issueDocumentBatchCore(user: AccessUser, input: Record<str
   if (!issued.length && blocked.length) return { batchId, issued, blocked, combinedUrl: "" };
   if (!issued.length) throw new Error("No documents could be issued.");
   return { batchId, issued, blocked, combinedUrl: `${publicOrigin()}/document-batches/${batchId}` };
+}
+
+/** The student's still-valid admit cards for the same exam (data.exam.seriesId), newest first. */
+async function earlierExamAdmitCards(user: AccessUser, subjectId: string, data: unknown) {
+  const exam = data && typeof data === "object" ? (data as Record<string, unknown>).exam : null;
+  const seriesId = exam && typeof exam === "object" ? String((exam as Record<string, unknown>).seriesId || "") : "";
+  if (!seriesId || !subjectId) return [];
+  const schoolId = await schoolIdFor(user);
+  const rows = await prisma.issuedDocument.findMany({
+    where: { schoolId, type: "ADMIT_CARD", subjectType: "STUDENT", subjectId, status: "VALID", dataJson: { contains: seriesId } },
+    orderBy: { issuedAt: "desc" },
+    select: { id: true, dataJson: true },
+  });
+  return rows
+    .filter((row) => {
+      const saved = safeObject(row.dataJson).exam;
+      return Boolean(saved && typeof saved === "object" && String((saved as Record<string, unknown>).seriesId || "") === seriesId);
+    })
+    .map((row) => row.id);
 }
 
 export async function findBatchDocuments(batchId: string) {
