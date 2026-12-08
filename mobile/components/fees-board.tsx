@@ -18,6 +18,7 @@ import { useRecord } from "../lib/record";
 import { AdhocInvoiceModal } from "./adhoc-invoice";
 import { InvoiceReceipts, receiptPageUrl } from "./invoice-receipts";
 import { useSession } from "../lib/session";
+import { openSalaryProof } from "./salary-pay-sheet";
 import { inr } from "../lib/payroll";
 
 type Tab = "register" | "report" | "insight" | "setup";
@@ -766,6 +767,7 @@ export function FeesBoard() {
             invoiceId: inv.id,
             invoiceUrl: inv.invoiceUrl,
             receiptUrl: inv.receiptUrl,
+            proofPath: payment.proofPath || "",
           }))
         )
       )
@@ -1498,6 +1500,17 @@ export function FeesBoard() {
                   <Ionicons name="receipt-outline" size={13} color="#047857" />
                   <Text className="text-[11px] font-semibold text-emerald-800">Receipt</Text>
                 </Pressable>
+                {row.proofPath ? (
+                  <Pressable
+                    accessibilityRole="link"
+                    accessibilityLabel={`Open attachment for ${row.studentName}`}
+                    onPress={() => void openSalaryProof(token, row.proofPath)}
+                    className="flex-row items-center gap-1 rounded-md bg-slate-100 px-2 py-1"
+                  >
+                    <Ionicons name="attach" size={13} color="#1F45C7" />
+                    <Text className="text-[11px] font-semibold text-[#1F45C7] underline">Attachment</Text>
+                  </Pressable>
+                ) : null}
               </View>
             </Cell>
           </View>
@@ -2792,6 +2805,21 @@ export function FeesBoard() {
           <Text numberOfLines={1} className="mt-0.5 text-xs text-ink-500">
             {row.fee} · {row.mode}
           </Text>
+          {row.proofPath ? (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={`Open attachment for ${row.studentName}`}
+              hitSlop={8}
+              onPress={(event) => {
+                event?.stopPropagation?.();
+                void openSalaryProof(token, row.proofPath);
+              }}
+              className="mt-1 flex-row items-center gap-1 self-start"
+            >
+              <Ionicons name="attach" size={13} color="#1F45C7" />
+              <Text className="text-xs font-semibold text-[#1F45C7] underline">Attachment</Text>
+            </Pressable>
+          ) : null}
         </View>
         <View className="items-end">
           <Text className="text-[15px] font-bold text-green-700">{row.amount}</Text>

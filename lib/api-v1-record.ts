@@ -121,6 +121,7 @@ function serializePeopleFeeInvoice(inv: {
     method?: string;
     reference?: string | null;
     notes?: string | null;
+    proofPath?: string | null;
     paidAt?: Date;
     receipt?: { id: string; receiptNo: string; shareToken: string; amount: number; status: string } | null;
   }[];
@@ -157,6 +158,7 @@ function serializePeopleFeeInvoice(inv: {
       method: payment.method || "",
       reference: payment.reference || "",
       notes: payment.notes || "",
+      proofPath: payment.proofPath || "",
       paidAt: payment.paidAt ? payment.paidAt.toISOString() : "",
       amountValue: payment.amount,
       receiptId: payment.receipt?.id || "",

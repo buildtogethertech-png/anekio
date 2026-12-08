@@ -611,6 +611,8 @@ export type RecordPayload = {
         method: string;
         reference: string;
         notes: string;
+        /** Payment screenshot / slip uploaded while collecting; empty when none. */
+        proofPath?: string;
         paidAt: string;
         /** This invoice's share of the receipt, in rupees. */
         amountValue?: number;
