@@ -749,8 +749,7 @@ export function FeesBoard() {
     const q = query.trim().toLowerCase();
     const from = historyFrom.trim();
     const to = historyTo.trim();
-    return people
-      .flatMap((person) =>
+    const payments = people.flatMap((person) =>
         (person.invoices ?? []).flatMap((inv) =>
           (inv.payments ?? []).map((payment, index) => ({
             key: `${inv.id}-${payment.paidAt || index}`,
@@ -768,9 +767,33 @@ export function FeesBoard() {
             invoiceUrl: inv.invoiceUrl,
             receiptUrl: inv.receiptUrl,
             proofPath: payment.proofPath || "",
+            receiptId: payment.receiptId || "",
+            amountValue: payment.amountValue ?? 0,
           }))
         )
-      )
+      );
+    // One row per receipt: a payment that covered several fee items is one receipt, not several rows.
+    const byReceipt = new Map<string, (typeof payments)[number]>();
+    const rows: (typeof payments)[number][] = [];
+    for (const row of payments) {
+      if (!row.receiptId) {
+        rows.push(row);
+        continue;
+      }
+      const groupKey = `${row.studentId}|${row.receiptId}`;
+      const first = byReceipt.get(groupKey);
+      if (!first) {
+        const copy = { ...row };
+        byReceipt.set(groupKey, copy);
+        rows.push(copy);
+        continue;
+      }
+      if (!first.fee.split(" + ").includes(row.fee)) first.fee = `${first.fee} + ${row.fee}`;
+      first.amountValue += row.amountValue;
+      first.amount = inr(first.amountValue);
+      if (!first.proofPath) first.proofPath = row.proofPath;
+    }
+    return rows
       .filter((row) => {
         if (historyClassId && row.classId !== historyClassId) return false;
         if (historyMode && row.method !== historyMode) return false;
