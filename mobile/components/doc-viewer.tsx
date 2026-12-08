@@ -1,6 +1,6 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { createElement, useEffect, useState } from "react";
-import { ActivityIndicator, Linking, Modal as RnModal, Platform, Pressable, Share, Text, View } from "react-native";
+import { ActivityIndicator, Image, Linking, Modal as RnModal, Platform, Pressable, Share, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { closeInAppDoc, useInAppDoc } from "../lib/in-app-doc";
 
@@ -48,7 +48,15 @@ export function DocViewer({ url, title, onClose }: { url: string | null; title: 
         </View>
         <View className="min-h-0 flex-1 bg-[#F6F7FB]">
           {url ? (
-            Platform.OS === "web" ? (
+            isImageUrl(url) ? (
+              <Image
+                source={{ uri: url }}
+                resizeMode="contain"
+                accessibilityLabel={title}
+                onLoadEnd={() => setLoading(false)}
+                style={{ flex: 1, width: "100%" }}
+              />
+            ) : Platform.OS === "web" ? (
               createElement("iframe", {
                 src: url,
                 title,
@@ -68,6 +76,11 @@ export function DocViewer({ url, title, onClose }: { url: string | null; title: 
       </SafeAreaView>
     </RnModal>
   );
+}
+
+/** Photos (payment proofs) are shown fitted to the screen instead of at full size in a web page. */
+function isImageUrl(url: string) {
+  return /^data:image\//i.test(url) || /\.(jpe?g|png|webp|gif|heic)$/i.test(url.split(/[?#]/)[0]);
 }
 
 function NativeDoc({ uri, onLoading }: { uri: string; onLoading: (v: boolean) => void }) {

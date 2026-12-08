@@ -18,7 +18,7 @@ import { useRecord } from "../lib/record";
 import { AdhocInvoiceModal } from "./adhoc-invoice";
 import { InvoiceReceipts, receiptPageUrl } from "./invoice-receipts";
 import { useSession } from "../lib/session";
-import { openSalaryProof } from "./salary-pay-sheet";
+import { openSalaryProof, proofViewUrl } from "./salary-pay-sheet";
 import { inr } from "../lib/payroll";
 
 type Tab = "register" | "report" | "insight" | "setup";
@@ -1504,7 +1504,7 @@ export function FeesBoard() {
                   <Pressable
                     accessibilityRole="link"
                     accessibilityLabel={`Open attachment for ${row.studentName}`}
-                    onPress={() => void openSalaryProof(token, row.proofPath)}
+                    onPress={() => void openAttachment(row.proofPath)}
                     className="flex-row items-center gap-1 rounded-md bg-slate-100 px-2 py-1"
                   >
                     <Ionicons name="attach" size={13} color="#1F45C7" />
@@ -2788,6 +2788,16 @@ export function FeesBoard() {
     );
   };
 
+  async function openAttachment(path: string) {
+    // PDFs need the system viewer on the phone apps; photos open in the app's document viewer.
+    if (Platform.OS !== "web" && /\.pdf$/i.test(path)) return openSalaryProof(token, path);
+    try {
+      openInAppDoc(await proofViewUrl(token, path), "Attachment");
+    } catch {
+      await openSalaryProof(token, path);
+    }
+  }
+
   const phoneReportRow = (row: (typeof reportEvents)[number]) => {
     const when = clockLabel(row.paidAt);
     return (
@@ -2812,7 +2822,7 @@ export function FeesBoard() {
               hitSlop={8}
               onPress={(event) => {
                 event?.stopPropagation?.();
-                void openSalaryProof(token, row.proofPath);
+                void openAttachment(row.proofPath);
               }}
               className="mt-1 flex-row items-center gap-1 self-start"
             >

@@ -270,7 +270,7 @@ async function openUri(uri: string) {
   await Linking.openURL(uri);
 }
 
-async function proofViewUrl(token: string | null, path: string) {
+export async function proofViewUrl(token: string | null, path: string) {
   const res = await fetch(`${webOrigin()}/api/files/view-url`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
