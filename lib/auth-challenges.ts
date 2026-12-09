@@ -92,7 +92,7 @@ export async function createParentSetPasswordLink(userId: string, origin: string
       id,
       orgId: user.orgId,
       userId: user.id,
-      identifierHash: identifierHash(user.phone || user.email),
+      identifierHash: identifierHash(user.phone || user.email || ""),
       destination: "",
       purpose: "PASSWORD_RESET",
       codeHash: authCodeHash(id, "PASSWORD_RESET", code),

@@ -135,7 +135,7 @@ function toAccess(user: {
   id: string;
   orgId?: string | null;
   name: string;
-  email: string;
+  email: string | null;
   roleId: string;
   role: {
     name: string;
@@ -149,7 +149,7 @@ function toAccess(user: {
     id: user.id,
     orgId: user.orgId,
     name: user.name,
-    email: user.email,
+    email: user.email ?? "",
     role: user.role.slug,
     roleName: user.role.name,
     roleId: user.roleId,

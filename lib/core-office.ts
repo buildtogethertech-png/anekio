@@ -32,7 +32,7 @@ import {
   lateStampFromSetup,
   type FeeCatalogItem,
 } from "./fees";
-import { normalizeMobile } from "./phone";
+import { normalizeMobile, realEmail } from "./phone";
 import { getResendConfig, sendResendEmail } from "./resend";
 import { cell, parseClassLabel, parseCsv, parseDob, parsePathTags } from "./sheet";
 import { ensureSchoolSessions, startNextSchoolSession, updateCurrentSchoolSession } from "./school-session";
@@ -390,10 +390,10 @@ async function deliverFeeReminder(invoiceId: string) {
       errors.push(err instanceof Error ? err.message : "WhatsApp failed");
     }
   }
-  if (email.configured) {
+  if (email.configured && realEmail(parent.user.email)) {
     try {
       await sendResendEmail({
-        to: parent.user.email,
+        to: realEmail(parent.user.email),
         studentName: invoice.student.name,
         title: invoice.title,
         amount: String(dueNow),
@@ -1851,7 +1851,7 @@ export async function importPeopleSheetCore(user: AccessUser, input: { kind?: st
       prisma.student.findMany({ select: { admissionNo: true } }),
     ]);
     const taken = new Set(existing.map((s) => s.admissionNo.toLowerCase()));
-    const parentByEmail = new Map(parents.map((p) => [p.user.email.toLowerCase(), p]));
+    const parentByEmail = new Map(parents.filter((p) => p.user.email).map((p) => [(p.user.email || "").toLowerCase(), p]));
     let room = await seatRoom(user.orgId);
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
@@ -1924,7 +1924,7 @@ export async function importPeopleSheetCore(user: AccessUser, input: { kind?: st
     }
   } else if (kind === "parent") {
     const existing = await prisma.user.findMany({ select: { email: true } });
-    const taken = new Set(existing.map((u) => u.email.toLowerCase()));
+    const taken = new Set(existing.flatMap((u) => (u.email ? [u.email.toLowerCase()] : [])));
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const line = i + 2;
@@ -1959,7 +1959,7 @@ export async function importPeopleSheetCore(user: AccessUser, input: { kind?: st
   } else if (kind === "teacher") {
     const existingUsers = await prisma.user.findMany({ select: { email: true } });
     const existingTeachers = await prisma.teacher.findMany({ where: { OR: [{ archivedAt: null }, { archivedAt: { not: null } }] }, select: { employeeId: true } });
-    const takenEmail = new Set(existingUsers.map((u) => u.email.toLowerCase()));
+    const takenEmail = new Set(existingUsers.flatMap((u) => (u.email ? [u.email.toLowerCase()] : [])));
     const takenEmp = new Set(existingTeachers.map((t) => t.employeeId.toLowerCase()));
     const nums = existingTeachers
       .map((t) => Number(String(t.employeeId).replace(/\D/g, "")))

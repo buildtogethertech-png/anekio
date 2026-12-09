@@ -316,7 +316,7 @@ async function createStudentNow(
   const requestedParentId = String(input.parentId || "").trim();
   const existingParentId = requestedParentId === "__new__" ? "" : requestedParentId;
   const parentName = String(input.parentName || "").trim();
-  // Parent fields are optional. A parent login is created only when a mobile or email is given.
+  // Parent fields are optional. A parent login is created only when a mobile is given.
   const formFields = admissionFormFields(admissionFields);
   const formRequires = (id: string) => formFields.some((field) => field.id === id && field.visible && field.required);
   const rawParentPhone = String(input.parentPhone || "").trim();
@@ -330,7 +330,7 @@ async function createStudentNow(
     if (!parentName && formRequires("guardianName")) throw new Error(`${nameLabel} is required.`);
     if (!parentEmail && formRequires("email")) throw new Error(`${emailLabel} is required.`);
     if (parentContact.filled && !parentContact.canCreate) {
-      throw new Error(`Add the ${phoneLabel.toLowerCase()} or ${emailLabel.toLowerCase()}, or leave the parent details empty.`);
+      throw new Error(`Add the ${phoneLabel.toLowerCase()}, or leave the parent details empty.`);
     }
     if (parentName && !isPersonName(parentName)) throw new Error(`${nameLabel} should be a real name, not numbers.`);
   }
@@ -394,7 +394,7 @@ async function createStudentNow(
               data: {
                 orgId: user.orgId ?? null,
                 name: parentName || `Parent of ${name}`,
-                email: parentEmail && !emailTaken ? parentEmail : `parent.${parentPhone}@mobile.local`,
+                email: parentEmail && !emailTaken ? parentEmail : null,
                 password: await bcrypt.hash("12345", 10),
                 roleId: await roleIdBySlug("PARENT"),
                 phone: parentPhone || null,
@@ -883,7 +883,7 @@ export async function updateStudentCore(
         data: {
           orgId,
           name: parentName || `Parent of ${name}`,
-          email: parentEmail || `parent.${parentPhone}@mobile.local`,
+          email: parentEmail || null,
           password: await bcrypt.hash("12345", 10),
           roleId: await roleIdBySlug("PARENT"),
           phone: parentPhone,
@@ -981,17 +981,17 @@ export async function updateParentCore(
   need(user, "people.edit");
   const id = String(input.parentId || "");
   const name = input.name.trim();
-  const email = input.email.toLowerCase().trim();
+  const email = (input.email || "").toLowerCase().trim();
   const mobile = requireMobile(String(input.phone || ""), "the parent");
   const address = String(input.address || "").trim();
   const city = String(input.city || "").trim();
   const state = String(input.state || "").trim();
   const pincode = String(input.pincode || "").trim();
   const password = String(input.password || "");
-  if (!id || !name || !email) throw new Error("Name and email are required");
+  if (!id || !name) throw new Error("Name is required");
   const parent = await prisma.parent.findUnique({ where: { id }, include: { user: true } });
   if (!parent) throw new Error("Parent missing");
-  if (email !== parent.user.email) {
+  if (email && email !== parent.user.email) {
     const taken = await prisma.user.findFirst({ where: { email } });
     if (taken && taken.id !== parent.userId) {
       throw new Error("That email is already on another profile");
@@ -1009,7 +1009,7 @@ export async function updateParentCore(
       user: {
         update: {
           name,
-          email,
+          email: email || null,
           phone: mobile,
           ...(password.trim() ? { password: await bcrypt.hash(password.trim(), 10) } : {}),
         },
@@ -1047,14 +1047,14 @@ export async function updateTeacherCore(
   need(user, "staff.edit", "people.edit");
   const id = String(input.teacherId || "");
   const name = input.name.trim();
-  const email = input.email.toLowerCase().trim();
+  const email = (input.email || "").toLowerCase().trim();
   const mobile = requireMobile(String(input.phone || ""), "the teacher");
   const employeeId = String(input.employeeId || "").trim();
   const joinedOn = input.joinedOn ? requireJoinedOn(input.joinedOn) : undefined;
   const place = placeFields(input);
   const qualification = String(input.customValues?.qualification ?? input.qualification ?? "").trim();
   const password = String(input.password || "");
-  if (!id || !name || !email || !employeeId) throw new Error("Name, email, and employee id are required");
+  if (!id || !name || !employeeId) throw new Error("Name and employee id are required");
   const teacher = await prisma.teacher.findUnique({ where: { id }, include: { user: true } });
   if (!teacher) throw new Error("Teacher missing");
   const onboardingAnswers = await staffOnboardingValues(input.customValues);
@@ -1064,7 +1064,7 @@ export async function updateTeacherCore(
     if (!role || role.portal !== "TEACHER") throw new Error("Pick a teacher role");
     roleId = role.id;
   }
-  if (email !== teacher.user.email) {
+  if (email && email !== teacher.user.email) {
     const taken = await prisma.user.findFirst({ where: { email } });
     if (taken && taken.id !== teacher.userId) {
       throw new Error("That email is already on another profile");
@@ -1079,9 +1079,9 @@ export async function updateTeacherCore(
   }
   await assertPhoneFree(mobile, teacher.userId);
   const classIds = input.classIds !== undefined ? await checkedClassTeacherPicks(input.classIds) : undefined;
-  const userPatch: { name: string; email: string; phone: string; password?: string; managerId?: string | null } = {
+  const userPatch: { name: string; email: string | null; phone: string; password?: string; managerId?: string | null } = {
     name,
-    email,
+    email: email || null,
     phone: mobile,
     ...(roleId ? { roleId } : {}),
     ...(password.trim() ? { password: await bcrypt.hash(password.trim(), 10) } : {}),
@@ -1206,14 +1206,14 @@ export async function createParentCore(
 ) {
   need(user, "people.edit");
   const name = input.name.trim();
-  const email = input.email.toLowerCase().trim();
+  const email = (input.email || "").toLowerCase().trim();
   const mobile = requireMobile(input.phone || "", "the parent");
-  if (!name || !email) throw new Error("Name and email are required");
+  if (!name) throw new Error("Name is required");
   await assertPhoneFree(mobile);
   await prisma.user.create({
     data: {
       name,
-      email,
+      email: email || null,
       password: await bcrypt.hash(input.password || "12345", 10),
       roleId: await roleIdBySlug("PARENT"),
       phone: mobile,
@@ -1246,9 +1246,9 @@ export async function createTeacherCore(
 ) {
   need(user, "staff.edit");
   const name = input.name.trim();
-  const email = input.email.toLowerCase().trim();
+  const email = (input.email || "").toLowerCase().trim();
   const mobile = requireMobile(input.phone || "", "the teacher");
-  if (!name || !email) throw new Error("Name and email are required");
+  if (!name) throw new Error("Name is required");
   await assertPhoneFree(mobile);
   let employeeId = (input.employeeId || "").trim();
   if (!employeeId) employeeId = await nextEmployeeId("T", user.orgId ?? null);
@@ -1264,7 +1264,7 @@ export async function createTeacherCore(
   const created = await prisma.user.create({
     data: {
       name,
-      email,
+      email: email || null,
       password: await bcrypt.hash(input.password || "12345", 10),
       roleId,
       phone: mobile,
@@ -2172,8 +2172,8 @@ export async function createStaffMemberCore(
   const title = role.name;
   const kind: StaffKind = role.portal === "OFFICE" ? "OFFICE" : role.portal === "TEACHER" ? "OTHER" : "SUPPORT";
   await assertPhoneFree(phone);
-  const loginEmail = email || `${phone}@mobile.local`;
-  const taken = await prisma.user.findFirst({ where: { email: loginEmail } });
+  const loginEmail = email || null;
+  const taken = loginEmail ? await prisma.user.findFirst({ where: { email: loginEmail } }) : null;
   if (taken) throw new Error("That email is already in the school");
   const hash = await bcrypt.hash(password, 10);
   const managerId = await managerIdForNewUser(user, role, input.managerId);
@@ -3841,20 +3841,23 @@ export async function copyRoleAccessCore(user: AccessUser, input: { roleId: stri
 
 export async function createOfficeUserCore(
   user: AccessUser,
-  input: { name: string; email: string; roleId: string; password?: string }
+  input: { name: string; phone?: string; email?: string; roleId: string; password?: string }
 ) {
   need(user, "roles.manage");
-  const name = input.name.trim();
-  const email = input.email.toLowerCase().trim();
-  if (!name || !email || !input.roleId) throw new Error("Name, email, and role are required");
+  const name = (input.name || "").trim();
+  const email = (input.email || "").toLowerCase().trim();
+  if (!name || !input.roleId) throw new Error("Name and role are required");
+  const phone = requireMobile(input.phone || "", "this person");
   const role = await prisma.role.findUnique({ where: { id: input.roleId } });
   if (!role || role.portal !== "OFFICE") throw new Error("Pick an office role");
-  const exists = await prisma.user.findFirst({ where: { email } });
+  await assertPhoneFree(phone);
+  const exists = email ? await prisma.user.findFirst({ where: { email } }) : null;
   if (exists) throw new Error("That email is already in the school");
   await prisma.user.create({
     data: {
       name,
-      email,
+      email: email || null,
+      phone,
       password: await bcrypt.hash(input.password || "office123", 10),
       roleId: input.roleId,
       managerId: await defaultManagerIdForRole(role.slug, role.portal),

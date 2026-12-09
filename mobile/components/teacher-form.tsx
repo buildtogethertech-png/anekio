@@ -698,8 +698,8 @@ export function TeacherForm({
         <Button
           onPress={async () => {
             setError("");
-            if (!name.trim() || (!editing && !email.trim())) {
-              setError("Name and email are required");
+            if (!name.trim()) {
+              setError("Name is required");
               return;
             }
             if (!editing && phone.replace(/\D/g, "").length < 10) {

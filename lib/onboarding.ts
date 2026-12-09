@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { can, type AccessUser } from "./permissions";
 import { prisma } from "./prisma";
 import { CLASS_TEACHER_LINKS, setClassTeacherClasses, sortClassesByLabel } from "./class-teacher-access";
-import { normalizeMobile } from "./phone";
+import { normalizeMobile, realEmail } from "./phone";
 import { ensureAccessRoles, roleIdBySlug } from "./roles";
 import { parseClassLabel, parseCsv, parsePathTags } from "./sheet";
 import { readUpload } from "./uploads";
@@ -871,7 +871,7 @@ async function csvRowsFor(kind: ImportKind): Promise<CsvCell[][]> {
           billingStart: student.billingStartPeriod || "",
           parentName: student.parent?.user.name || "",
           parentMobile: student.parent?.phone || student.parent?.user.phone || "",
-          parentEmail: !student.parent || student.parent.user.email.endsWith("@local.anekio.invalid") ? "" : student.parent.user.email,
+          parentEmail: realEmail(student.parent?.user.email),
         }),
       ]),
     ];
@@ -891,7 +891,7 @@ async function csvRowsFor(kind: ImportKind): Promise<CsvCell[][]> {
         ...staffTemplateRow(forms.staff, {
           name: teacher.user.name,
           mobile: teacher.user.phone || "",
-          email: teacher.user.email.endsWith("@local.anekio.invalid") ? "" : teacher.user.email,
+          email: realEmail(teacher.user.email),
           role: roleLabel(teacher.user.role),
           classTeacherOf: classTeacherText(teacher.classes),
           salary: teacher.monthlySalary,
@@ -905,7 +905,7 @@ async function csvRowsFor(kind: ImportKind): Promise<CsvCell[][]> {
         ...staffTemplateRow(forms.staff, {
           name: staff.name,
           mobile: staff.phone || staff.user?.phone || "",
-          email: staff.user?.email && !staff.user.email.endsWith("@local.anekio.invalid") && !staff.user.email.endsWith("@mobile.local") ? staff.user.email : "",
+          email: realEmail(staff.user?.email),
           role: staff.role || staff.user?.role ? roleLabel((staff.role || staff.user?.role)!) : "ADMIN",
           salary: staff.monthlySalary,
           qualification: staff.title || "",
@@ -1685,7 +1685,7 @@ async function validateRows(kind: ImportKind, rows: ImportRow[], coveragePeriod?
       if (!parentName && formRequires("guardianName")) errors.push(rowError(row, "parent name is required."));
       if (rawPhone.trim() && !phone) errors.push(rowError(row, "parent mobile must be a 10-digit number."));
       else if (!phone && formRequires("phone")) errors.push(rowError(row, "parent mobile must be a 10-digit number."));
-      else if (parentContact.filled && !parentContact.canCreate) errors.push(rowError(row, "add a parent mobile or email, or leave the parent details empty."));
+      else if (parentContact.filled && !parentContact.canCreate) errors.push(rowError(row, "add a parent mobile, or leave the parent details empty."));
       if (formRequires("email") && !parentEmail.trim()) errors.push(rowError(row, "parent email is required."));
       if (formRequires("rollNumber") && roll.ok && roll.value == null) {
         errors.push(rowError(row, `${forms!.admission.find((field) => field.id === "rollNumber")?.label || "Roll no"} is required.`));
@@ -1911,14 +1911,6 @@ export async function previewOnboardingRows(
   };
 }
 
-function placeholderEmail(kind: "parent" | "teacher", phone: string) {
-  return `${kind}.${phone}@local.anekio.invalid`;
-}
-
-function staffPlaceholderEmail(phone: string) {
-  return `staff.${phone}@local.anekio.invalid`;
-}
-
 async function applyClasses(db: OnboardingDb, rows: ImportRow[]) {
   let created = 0;
   let updated = 0;
@@ -1980,8 +1972,8 @@ async function applyStudents(
     const parentName = configuredImportValue(row, forms.admission, "guardianName", "Parent name");
     const studentName = configuredImportValue(row, forms.admission, "studentName", "Student name", "Name");
     const parentContact = parentAdmissionContact({ parentName, parentPhone: phone, parentEmail: suppliedEmail });
-    const email = suppliedEmail || (phone ? placeholderEmail("parent", phone) : "");
-    // No parent mobile or email: no parent login.
+    const email = suppliedEmail;
+    // No parent mobile: no parent login.
     const user = parentContact.canCreate
       ? await db.user.findFirst({
           where: { orgId: setup.orgId, OR: [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])] },
@@ -1992,21 +1984,21 @@ async function applyStudents(
     const staffParent = Boolean(user && !parentId);
     if (user && !parentId) {
       // Staff who is also a parent: add a parent hat to the same login.
-      if (user.role.portal === "STUDENT") throw new Error(rowError(row, `${user.email} is a student's own login. Use the parent's number.`));
+      if (user.role.portal === "STUDENT") throw new Error(rowError(row, `${phone || user.email} is a student's own login. Use the parent's number.`));
       try {
         parentId = (await db.parent.create({ data: { orgId: setup.orgId, userId: user.id, phone: phone || user.phone || "" } })).id;
       } catch (error) {
         throw onboardingImportWriteError(row, error);
       }
     }
-    if (!parentId && parentContact.canCreate && email) {
+    if (!parentId && parentContact.canCreate) {
       let parentUser: { parent: { id: string } | null };
       try {
         parentUser = await db.user.create({
           data: {
             orgId: setup.orgId,
             name: parentName || `Parent of ${studentName}`,
-            email,
+            email: email || null,
             phone: phone || null,
             password: setup.password,
             roleId: setup.roleId,
@@ -2093,7 +2085,8 @@ async function applyTeachers(
     if (!role) throw new Error(rowError(row, "role no longer exists."));
     const name = configuredImportValue(row, forms.staff, "staffName", "Teacher name", "Staff name", "Name");
     const phone = normalizeMobile(configuredImportValue(row, forms.staff, "phone", "Mobile", "Phone"));
-    const email = configuredImportValue(row, forms.staff, "email", "Email").toLowerCase() || (role.portal === "TEACHER" ? placeholderEmail("teacher", phone) : staffPlaceholderEmail(phone));
+    const email = configuredImportValue(row, forms.staff, "email", "Email").toLowerCase();
+    const findByLogin = [...(email ? [{ email }] : []), ...(phone ? [{ phone }] : [])];
     const teacherId = sheetCell(row, "Anekio teacher ID");
     let employeeId = sheetCell(row, "Employee ID");
     const classText = sheetCell(row, "Class teacher of", "Class teacher", "Class");
@@ -2109,7 +2102,7 @@ async function applyTeachers(
         ? await db.teacher.findUnique({ where: { id: teacherId }, include: { user: true } })
         : employeeId
           ? await db.teacher.findFirst({ where: { orgId: setup.orgId, employeeId }, include: { user: true } })
-          : await db.teacher.findFirst({ where: { user: { OR: [{ email }, { phone }] } }, include: { user: true } });
+          : findByLogin.length ? await db.teacher.findFirst({ where: { user: { OR: findByLogin } }, include: { user: true } }) : null;
       if (!employeeId) {
         do {
           employeeId = `T-${nextEmployee}`;
@@ -2117,7 +2110,7 @@ async function applyTeachers(
         } while (await db.teacher.findFirst({ where: { orgId: setup.orgId, employeeId }, select: { id: true } }));
       }
       if (existing) {
-        await db.user.update({ where: { id: existing.userId }, data: { orgId: setup.orgId, name, email, phone, roleId: role.id } });
+        await db.user.update({ where: { id: existing.userId }, data: { orgId: setup.orgId, name, ...(email ? { email } : {}), ...(phone ? { phone } : {}), roleId: role.id } });
         await db.teacher.update({
           where: { id: existing.id },
           data: { orgId: setup.orgId, employeeId, monthlySalary: salary, qualification: qualification || null, ...(joinedOn ? { joinedOn } : {}), ...(address ? { address } : {}) },
@@ -2132,7 +2125,7 @@ async function applyTeachers(
             data: {
               orgId: setup.orgId,
               name,
-              email,
+              email: email || null,
               phone,
               password: setup.password,
               roleId: role.id,
@@ -2158,7 +2151,7 @@ async function applyTeachers(
     } else {
       const existing = employeeId
         ? await db.staffMember.findFirst({ where: { orgId: setup.orgId, employeeId }, include: { user: true } })
-        : await db.staffMember.findFirst({ where: { user: { OR: [{ email }, { phone }] } }, include: { user: true } });
+        : findByLogin.length ? await db.staffMember.findFirst({ where: { user: { OR: findByLogin } }, include: { user: true } }) : null;
       if (!employeeId) {
         do {
           employeeId = `S-${nextStaffEmployee}`;
@@ -2166,7 +2159,7 @@ async function applyTeachers(
         } while (await db.staffMember.findFirst({ where: { orgId: setup.orgId, employeeId }, select: { id: true } }));
       }
       if (existing) {
-        if (existing.userId) await db.user.update({ where: { id: existing.userId }, data: { orgId: setup.orgId, name, email, phone, roleId: role.id } });
+        if (existing.userId) await db.user.update({ where: { id: existing.userId }, data: { orgId: setup.orgId, name, ...(email ? { email } : {}), ...(phone ? { phone } : {}), roleId: role.id } });
         await db.staffMember.update({
           where: { id: existing.id },
           data: { orgId: setup.orgId, name, title: role.name, phone, employeeId, roleId: role.id, monthlySalary: salary, ...(joinedOn ? { joinedOn } : {}), ...(address ? { address } : {}), kind: "OFFICE", archivedAt: null },
@@ -2178,7 +2171,7 @@ async function applyTeachers(
             data: {
               orgId: setup.orgId,
               name,
-              email,
+              email: email || null,
               phone,
               password: setup.password,
               roleId: role.id,

@@ -14,6 +14,12 @@ export function requireMobile(raw: string, who = "this person") {
   return mobile;
 }
 
+/** The email to show or export: blank when none, or an old made-up one built from the phone number. */
+export function realEmail(email: string | null | undefined) {
+  const value = email || "";
+  return /@(mobile\.local|local\.anekio\.invalid)$/i.test(value) ? "" : value;
+}
+
 export function looksLikeEmail(raw: string) {
   return raw.includes("@");
 }

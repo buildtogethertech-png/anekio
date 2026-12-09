@@ -290,13 +290,13 @@ export function applySchoolClassOptions(fields: AdmissionFormField[], classLabel
   return fields.map((field) => (field.id === "classWanted" ? { ...field, type: "select", options: [...classLabels] } : field));
 }
 
-/** Parent details are optional. A parent profile is created only when a mobile or email is given. */
+/** Parent details are optional. A parent profile is created only when a mobile is given; email is optional. */
 export function parentAdmissionContact(input: { parentName?: string; parentPhone?: string; parentEmail?: string }) {
   const parentName = String(input.parentName || "").trim();
   const parentEmail = String(input.parentEmail || "").trim().toLowerCase();
   const parentPhone = String(input.parentPhone || "").trim();
   const filled = Boolean(parentName || parentEmail || parentPhone);
-  return { parentName, parentEmail, parentPhone, filled, canCreate: Boolean(parentPhone || parentEmail) };
+  return { parentName, parentEmail, parentPhone, filled, canCreate: Boolean(parentPhone) };
 }
 
 /** Enough to create a staff login: name, mobile, role. Rename only, never hide. */

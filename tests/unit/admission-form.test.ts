@@ -100,7 +100,7 @@ describe("admission form configuration", () => {
     expect(parentAdmissionContact({})).toMatchObject({ filled: false, canCreate: false });
     expect(parentAdmissionContact({ parentName: "Neha Sharma" })).toMatchObject({ filled: true, canCreate: false });
     expect(parentAdmissionContact({ parentName: "Neha Sharma", parentPhone: "9876543210" })).toMatchObject({ filled: true, canCreate: true });
-    expect(parentAdmissionContact({ parentEmail: "parent@school.test" })).toMatchObject({ filled: true, canCreate: true });
+    expect(parentAdmissionContact({ parentEmail: "parent@school.test" })).toMatchObject({ filled: true, canCreate: false });
   });
 
   it("always includes enquiry fields so walk-in works without a saved website form", () => {

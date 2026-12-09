@@ -8905,7 +8905,10 @@ export function RolesBoard() {
           <Field label="Name">
             <Input value={form.name || ""} onChangeText={(v) => setForm({ ...form, name: v })} />
           </Field>
-          <Field label="Email">
+          <Field label="Mobile number">
+            <Input keyboardType="phone-pad" value={form.phone || ""} onChangeText={(v) => setForm({ ...form, phone: v })} />
+          </Field>
+          <Field label="Email (optional)">
             <Input autoCapitalize="none" value={form.email || ""} onChangeText={(v) => setForm({ ...form, email: v })} />
           </Field>
           <Field label="Password">
@@ -8915,7 +8918,7 @@ export function RolesBoard() {
             onPress={() =>
               saveModal(
                 "createOfficeUser",
-                { name: form.name, email: form.email, password: form.password, roleId: role.id },
+                { name: form.name, phone: form.phone, email: form.email, password: form.password, roleId: role.id },
                 "Person added",
                 () => setAddOpen(false)
               )

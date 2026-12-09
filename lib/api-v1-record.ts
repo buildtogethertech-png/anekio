@@ -38,6 +38,7 @@ import type { AccessUser } from "./permissions";
 import { can, PERMISSIONS, scopeFor, scopePolicyFor } from "./permissions";
 import { onboardingBundle } from "./onboarding";
 import { prisma } from "./prisma";
+import { realEmail } from "./phone";
 import { listManagerOptions, reportUserIds, teamClassIds } from "./reports";
 import { placeLines, schoolFromConfig } from "./school";
 import { listRoles } from "./roles";
@@ -705,7 +706,7 @@ async function parentStudentPayload(user: AccessUser, requestedChildId?: string 
     parent: parent
       ? {
           name: parent.user.name,
-          email: parent.user.email,
+          email: realEmail(parent.user.email),
           phone: parentPhone,
           address: parent.address || "",
           city: parent.city || "",
@@ -1435,7 +1436,7 @@ async function officePayload(user: AccessUser) {
       id: t.id,
       userId: t.userId,
       name: t.user.name,
-      email: t.user.email,
+      email: realEmail(t.user.email),
       phone: t.user.phone || "",
       employeeId: t.employeeId,
       ...classTeacherFields(t.classes),
@@ -1446,7 +1447,7 @@ async function officePayload(user: AccessUser) {
     peopleParents: people.parents.map((p) => ({
       id: p.id,
       name: p.user.name,
-      email: p.user.email,
+      email: realEmail(p.user.email),
       phone: p.phone || "",
       address: placeLines(p).join(", "),
       street: p.address || "",
@@ -1471,7 +1472,7 @@ async function officePayload(user: AccessUser) {
           userId: t.userId,
           kind: "teacher" as const,
           name: t.user.name,
-          email: t.user.email,
+          email: realEmail(t.user.email),
           employeeId: t.employeeId,
           roleId: t.user.roleId,
           ...classTeacherFields(t.classes),
@@ -1735,7 +1736,7 @@ async function officePayload(user: AccessUser) {
       rows.map((u) => ({
         id: u.id,
         name: u.name,
-        email: u.email,
+        email: realEmail(u.email),
         roleId: u.roleId,
         managerId: u.managerId || "",
         managerName: u.manager?.name || "",
