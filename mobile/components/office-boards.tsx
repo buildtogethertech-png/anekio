@@ -1591,7 +1591,11 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
   const selected = selectedStudent;
   // Edit student: the typed mobile is another parent's here, so offer to link the student to them (sibling).
   const editPhoneDigits = String(edit.parentPhone ?? "").replace(/\D/g, "").slice(-10);
-  const linkedParent = edit.parentId ? admitParents.find((p) => p.id === edit.parentId) : undefined;
+  // A parent picked with Link in this edit (not the one the student already has).
+  const linkedParent = edit.parentId && edit.parentId !== selected?.parentId ? admitParents.find((p) => p.id === edit.parentId) : undefined;
+  const currentParent = selected?.parentId ? admitParents.find((p) => p.id === selected.parentId) : undefined;
+  /** After Unlink the parent fields start empty; otherwise they show the current parent's details. */
+  const parentValue = (key: string, fallback?: string | null) => String(edit.parentUnlinked ? edit[key] ?? "" : edit[key] ?? fallback ?? "");
   const siblingParent =
     !linkedParent && editPhoneDigits.length === 10
       ? admitParents.find((p) => p.id !== selected?.parentId && (p.phone || "").replace(/\D/g, "").slice(-10) === editPhoneDigits)
@@ -1887,16 +1891,31 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
           name: edit.name || selected.name,
           admissionNo: selected.admissionNo,
           classId: edit.classId || selected.classId,
-          parentId: edit.parentId || selected.parentId,
+          ...(edit.parentUnlinked && !linkedParent
+            ? {
+                // Unlink: only what was typed after unlinking; nothing of the old parent carries over.
+                parentId: "",
+                unlinkParent: true,
+                parentName: edit.parentName || "",
+                parentEmail: edit.parentEmail || "",
+                parentPhone: edit.parentPhone || "",
+                address: edit.address || "",
+                city: "",
+                state: "",
+                pincode: "",
+              }
+            : {
+                parentId: edit.parentId || selected.parentId,
+                parentName: edit.parentName || selected.parent,
+                parentEmail: edit.parentEmail || selected.parentEmail,
+                parentPhone: edit.parentPhone || selected.parentPhone,
+                address: edit.address || selected.parentStreet || selected.parentAddress,
+                city: edit.city || selected.parentCity,
+                state: edit.state || selected.parentState,
+                pincode: edit.pincode || selected.parentPincode,
+              }),
           dateOfBirth: edit.dateOfBirth || selected.dateOfBirth,
           tags: editTags,
-          parentName: edit.parentName || selected.parent,
-          parentEmail: edit.parentEmail || selected.parentEmail,
-          parentPhone: edit.parentPhone || selected.parentPhone,
-          address: edit.address || selected.parentStreet || selected.parentAddress,
-          city: edit.city || selected.parentCity,
-          state: edit.state || selected.parentState,
-          pincode: edit.pincode || selected.parentPincode,
           feeAddOns: edit.feeAddOns ?? selected.feeAddOns ?? [],
         });
       } else if (kind === "parent" && selectedParent) {
@@ -2236,53 +2255,104 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
           </View>
         </SectionCard>
 
-        <SectionCard step={2} title="Parent" subtitle={selected.parentId ? "Linked parent login." : "Add a mobile to create the parent login."}>
+        <SectionCard
+          step={2}
+          title="Parent"
+          subtitle={
+            linkedParent
+              ? "Links on Save."
+              : edit.parentUnlinked
+                ? "Unlinked on Save. Add a mobile for a new parent, or leave empty."
+                : selected.parentId
+                  ? "Linked parent login."
+                  : "Add a mobile to create the parent login."
+          }
+        >
           {linkedParent ? (
-            <View className="flex-row items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3">
-              <Ionicons name="people-outline" size={18} color="#047857" />
-              <View className="min-w-0 flex-1">
-                <Text className="text-[15px] font-semibold text-ink-900">{linkedParent.name}</Text>
-                <Text className="text-xs text-emerald-800">
-                  {linkedParent.phone || ""} · existing parent{Array.isArray(linkedParent.children) && linkedParent.children.length ? ` of ${linkedParent.children.map((c) => c.name).join(", ")}` : ""}
-                </Text>
-              </View>
-              <Pressable accessibilityRole="button" hitSlop={8} onPress={() => setEdit((p) => ({ ...p, parentId: undefined, parentPhone: undefined }))}>
-                <Text className="text-sm font-semibold text-emerald-700">Undo</Text>
-              </Pressable>
-            </View>
+            <ParentCard
+              name={linkedParent.name}
+              phone={linkedParent.phone || ""}
+              children={otherChildren(linkedParent.children, selected.id)}
+              note="Existing parent · links on Save"
+              actions={[{ label: "Unlink", onPress: () => setEdit((p) => ({ ...p, parentId: undefined, parentPhone: undefined })) }]}
+            />
+          ) : selected.parentId && !edit.parentUnlinked && !edit.parentEditing ? (
+            <ParentCard
+              name={currentParent?.name || selected.parent || "Parent"}
+              phone={currentParent?.phone || selected.parentPhone || ""}
+              children={otherChildren(currentParent?.children, selected.id)}
+              actions={[
+                { label: "Edit details", onPress: () => setEdit((p) => ({ ...p, parentEditing: true })) },
+                {
+                  label: "Unlink",
+                  danger: true,
+                  onPress: () =>
+                    setEdit((p) => ({ ...p, parentId: undefined, parentUnlinked: true, parentEditing: false, parentName: "", parentPhone: "", parentEmail: "", address: "" })),
+                },
+              ]}
+            />
           ) : (
           <>
+          {edit.parentEditing && selected.parentId ? (
+            <View className="flex-row items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5">
+              <Ionicons name="information-circle-outline" size={16} color="#b45309" />
+              <Text className="min-w-0 flex-1 text-xs text-amber-900">
+                {`This changes ${currentParent?.name || selected.parent || "this parent"}'s login and details${
+                  (currentParent?.childCount || 0) > 1 ? ` for all ${currentParent?.childCount} children` : ""
+                }. To give only this student a different parent, use Unlink.`}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() =>
+                  setEdit((p) => ({ ...p, parentEditing: false, parentName: undefined, parentPhone: undefined, parentEmail: undefined, address: undefined }))
+                }
+              >
+                <Text className="text-xs font-semibold text-amber-900">Cancel</Text>
+              </Pressable>
+            </View>
+          ) : null}
+          {edit.parentUnlinked ? (
+            <View className="flex-row items-center gap-2 rounded-lg border border-ink-200 bg-ink-50 px-3 py-2.5">
+              <Ionicons name="unlink-outline" size={16} color="#3d4f66" />
+              <Text className="min-w-0 flex-1 text-xs text-ink-700">{`${currentParent?.name || selected.parent || "The parent"} will be unlinked from ${selected.name}.`}</Text>
+              <Pressable
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() =>
+                  setEdit((p) => ({ ...p, parentUnlinked: false, parentName: undefined, parentPhone: undefined, parentEmail: undefined, address: undefined }))
+                }
+              >
+                <Text className="text-xs font-semibold text-blue-700">{`Keep ${currentParent?.name || selected.parent || "parent"}`}</Text>
+              </Pressable>
+            </View>
+          ) : null}
           <Field label="Parent name">
-            <Input value={edit.parentName ?? selected.parent} onChangeText={(v) => setEdit((p) => ({ ...p, parentName: v }))} placeholder="Parent or guardian" />
+            <Input value={parentValue("parentName", selected.parent)} onChangeText={(v) => setEdit((p) => ({ ...p, parentName: v }))} placeholder="Parent or guardian" />
           </Field>
           <View className="flex-row flex-wrap justify-between gap-y-3">
             <View className={half}>
               <Field label="Parent mobile">
-                <Input keyboardType="phone-pad" value={edit.parentPhone ?? selected.parentPhone ?? ""} onChangeText={(v) => setEdit((p) => ({ ...p, parentPhone: v }))} placeholder="10-digit number" />
+                <Input keyboardType="phone-pad" value={parentValue("parentPhone", selected.parentPhone)} onChangeText={(v) => setEdit((p) => ({ ...p, parentPhone: v }))} placeholder="10-digit number" />
               </Field>
             </View>
             <View className={half}>
               <Field label="Parent email">
-                <Input autoCapitalize="none" value={edit.parentEmail ?? selected.parentEmail ?? ""} onChangeText={(v) => setEdit((p) => ({ ...p, parentEmail: v }))} placeholder="Optional" />
+                <Input autoCapitalize="none" value={parentValue("parentEmail", selected.parentEmail)} onChangeText={(v) => setEdit((p) => ({ ...p, parentEmail: v }))} placeholder="Optional" />
               </Field>
             </View>
           </View>
           {siblingParent ? (
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => setEdit((p) => ({ ...p, parentId: siblingParent.id }))}
-              className="flex-row items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3"
-            >
-              <Ionicons name="people-outline" size={18} color="#047857" />
-              <View className="min-w-0 flex-1">
-                <Text className="text-[15px] font-semibold text-ink-900">{siblingParent.name}</Text>
-                <Text className="text-xs text-emerald-800">Already a parent here · link as sibling</Text>
-              </View>
-              <Text className="text-sm font-semibold text-emerald-700">Link</Text>
-            </Pressable>
+            <ParentCard
+              name={siblingParent.name}
+              phone={siblingParent.phone || ""}
+              children={otherChildren(siblingParent.children, selected.id)}
+              note="Already a parent here · link as sibling"
+              actions={[{ label: "Link", onPress: () => setEdit((p) => ({ ...p, parentId: siblingParent.id })) }]}
+            />
           ) : null}
           <Field label="Address">
-            <Input value={edit.address ?? selected.parentStreet ?? selected.parentAddress ?? ""} onChangeText={(v) => setEdit((p) => ({ ...p, address: v }))} placeholder="House, street, area" />
+            <Input value={parentValue("address", selected.parentStreet ?? selected.parentAddress)} onChangeText={(v) => setEdit((p) => ({ ...p, address: v }))} placeholder="House, street, area" />
           </Field>
           </>
           )}
@@ -8959,3 +9029,51 @@ export function RolesBoard() {
 }
 
 export { Row };
+
+type ParentChild = { id: string; name: string; classLabel?: string };
+
+/** The parent's other children, as "Kabir Menon (2-A)", with identical entries counted ("×2"). */
+function otherChildren(children: string | ParentChild[] | undefined, studentId?: string) {
+  const counts = new Map<string, number>();
+  for (const child of Array.isArray(children) ? children : []) {
+    if (child.id === studentId) continue;
+    const cls = String(child.classLabel || "").replace(/-[—-]?$/, "");
+    const label = !cls ? child.name : /^past students/i.test(cls) ? `${child.name} (left school)` : `${child.name} (${cls})`;
+    counts.set(label, (counts.get(label) || 0) + 1);
+  }
+  return [...counts].map(([label, n]) => (n > 1 ? `${label} ×${n}` : label));
+}
+
+function ParentCard({
+  name,
+  phone,
+  children,
+  note,
+  actions,
+}: {
+  name: string;
+  phone: string;
+  children: string[];
+  note?: string;
+  actions: { label: string; onPress: () => void; danger?: boolean }[];
+}) {
+  return (
+    <View className="gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-3">
+      <View className="flex-row items-start gap-3">
+        <Ionicons name="people-outline" size={18} color="#047857" />
+        <View className="min-w-0 flex-1">
+          <Text className="text-[15px] font-semibold text-ink-900">{name}</Text>
+          <Text className="text-xs text-emerald-800">{[phone, note].filter(Boolean).join(" · ")}</Text>
+          <Text className="mt-0.5 text-xs text-ink-700">{children.length ? `Also parent of ${children.join(", ")}` : "No other children here"}</Text>
+        </View>
+      </View>
+      <View className="flex-row flex-wrap justify-end gap-4 pl-8">
+        {actions.map((a) => (
+          <Pressable key={a.label} accessibilityRole="button" hitSlop={8} onPress={a.onPress}>
+            <Text className={`text-sm font-semibold ${a.danger ? "text-red-700" : "text-emerald-700"}`}>{a.label}</Text>
+          </Pressable>
+        ))}
+      </View>
+    </View>
+  );
+}

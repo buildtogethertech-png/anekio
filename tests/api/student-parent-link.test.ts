@@ -81,4 +81,43 @@ describe.sequential("edit student: wrong parent number, link to the parent alrea
       user: expect.objectContaining({ name: "Pari P" }),
     });
   });
+
+  const parentOf = async () => (await prisma.student.findUniqueOrThrow({ where: { id: studentId } })).parentId;
+  const pari = () => prisma.parent.findUniqueOrThrow({ where: { id: "parent-pari" }, include: { user: true, students: true } });
+
+  it("without Unlink, an empty mobile never drops the parent", async () => {
+    expect((await edit({ parentId: "", parentPhone: "", parentName: "" })).status).toBe(200);
+    expect(await parentOf()).toBe("parent-pari");
+  });
+
+  it("Unlink with no mobile leaves the student without a parent; the parent and their other child stay", async () => {
+    const before = await pari();
+    expect((await edit({ parentId: "", unlinkParent: true, parentPhone: "", parentName: "" })).status).toBe(200);
+    expect(await parentOf()).toBeNull();
+    const after = await pari();
+    expect(after.students.map((s) => s.id)).toContain(fixture.studentId);
+    expect(after.students.map((s) => s.id)).not.toContain(studentId);
+    expect(after).toMatchObject({ phone: before.phone, address: before.address });
+    expect(after.user.name).toBe(before.user.name);
+  });
+
+  it("Unlink and type that parent's number again: links back, their details untouched", async () => {
+    const before = await pari();
+    expect((await edit({ parentId: "", unlinkParent: true, parentPhone: "9876540003", parentName: "Someone Else", address: "Typed road" })).status).toBe(200);
+    expect(await parentOf()).toBe("parent-pari");
+    const after = await pari();
+    expect(after).toMatchObject({ phone: before.phone, address: before.address });
+    expect(after.user.name).toBe(before.user.name);
+  });
+
+  it("Unlink and type a new number: a new parent for this student only; the old parent keeps their number", async () => {
+    expect((await edit({ parentId: "", unlinkParent: true, parentPhone: "9000000777", parentName: "New Guardian" })).status).toBe(200);
+    const newParentId = await parentOf();
+    expect(newParentId).toBeTruthy();
+    expect(newParentId).not.toBe("parent-pari");
+    const created = await prisma.parent.findUniqueOrThrow({ where: { id: newParentId! }, include: { user: true } });
+    expect(created).toMatchObject({ phone: "9000000777" });
+    expect(created.user.name).toBe("New Guardian");
+    expect((await pari()).phone).toBe("9876540003");
+  });
 });

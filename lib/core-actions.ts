@@ -820,6 +820,8 @@ export async function updateStudentCore(
     city?: string;
     state?: string;
     pincode?: string;
+    /** Unlink: the student leaves their current parent. With a mobile they get that number's parent (or a new one); without, no parent. */
+    unlinkParent?: boolean;
   }
 ) {
   need(user, "people.edit", CLASS_STUDENTS_EDIT);
@@ -836,7 +838,8 @@ export async function updateStudentCore(
   const name = input.name.trim();
   let admissionNo = String(input.admissionNo || "").trim();
   const classId = String(input.classId || "");
-  let parentId = String(input.parentId || "");
+  const unlinkParent = input.unlinkParent === true;
+  let parentId = unlinkParent ? "" : String(input.parentId || "");
   const dob = String(input.dateOfBirth || "");
   const tags = (input.tags || []).filter((t): t is PathTag => PATH_TAGS.includes(t as PathTag));
   const parentName = String(input.parentName || "").trim();
@@ -860,19 +863,25 @@ export async function updateStudentCore(
     const takenNo = await prisma.student.findFirst({ where: { admissionNo, NOT: { id } }, select: { id: true } });
     if (takenNo) throw new Error("That admission number is already used");
     await prisma.$transaction(async (tx) => {
-      await tx.student.update({ where: { id }, data: { name, admissionNo, classId, dateOfBirth: dob ? new Date(dob) : null } });
+      await tx.student.update({
+        where: { id },
+        data: { name, admissionNo, classId, dateOfBirth: dob ? new Date(dob) : null, ...(unlinkParent ? { parentId: null } : {}) },
+      });
       await assignStudentRollNumber(tx, { studentId: id, classId, orgId: student.orgId ?? user.orgId ?? null });
       await tx.studentInterest.deleteMany({ where: { studentId: id } });
       if (tags.length) await tx.studentInterest.createMany({ data: tags.map((tag) => ({ studentId: id, tag })) });
     });
     return;
   }
+  // The mobile already belongs to a parent here: the student joins them, and that parent's own details stay as they are.
+  let joinsExistingParent = false;
   if (!parentId) {
     // Adding a parent later: link the existing login for this mobile, or create one.
     const orgId = student.orgId ?? user.orgId ?? null;
     const phoneUser = await prisma.user.findFirst({ where: { phone: parentPhone }, include: { parent: true, role: { select: { portal: true } } } });
     if (phoneUser?.parent) {
       parentId = phoneUser.parent.id;
+      joinsExistingParent = parentId !== student.parentId;
     } else if (phoneUser) {
       if (phoneUser.role.portal === "STUDENT") throw new Error("That number is a student's own login. Use the parent's number.");
       parentId = (await prisma.parent.create({ data: { orgId, userId: phoneUser.id, phone: parentPhone } })).id;
@@ -905,7 +914,7 @@ export async function updateStudentCore(
     include: { user: true },
   });
   if (!parent) throw new Error("Parent missing");
-  if (input.parentId && input.parentId !== student.parentId) {
+  if ((input.parentId && !unlinkParent && input.parentId !== student.parentId) || joinsExistingParent) {
     // Linked to another parent already in the school (sibling): move the student only, that parent's details stay.
     if ((parent.orgId ?? null) !== (student.orgId ?? null)) throw new Error("Parent missing");
     await prisma.$transaction(async (tx) => {
