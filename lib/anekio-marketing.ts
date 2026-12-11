@@ -619,7 +619,7 @@ function seg(label: string, items: [string, string][]) {
 
 /** Top navigation. `base` prefixes in-page anchors so the nav also works on /blog pages. */
 export function marketingNav(base = "", light = false) {
-  const links = `<a href="${base}#product">Product</a><a href="${base}#roles">Roles</a><a href="${base}#solutions">Workflows</a><a href="${base}#pricing" data-intent="pay">Pricing</a><a href="/blog">Blog</a>`;
+  const links = `<a href="${base}#product">Product</a><a href="${base}#roles">Roles</a><a href="${base}#solutions">Workflows</a><a href="${base}#pricing" data-intent="pay">Pricing</a><a href="/blog">Blog</a><a href="/partners">Partners</a>`;
   return `<nav class="nav${light ? " is-light" : ""}" id="mk-nav" aria-label="Primary navigation"><div class="wrap">${brand()}<div class="mk-nav-links">${links}</div><div class="mk-nav-actions"><a class="mk-login" href="/login" data-app-login>Log in</a><a class="btn primary sm" href="${base}#start" data-intent="demo">Book a free demo</a></div><details class="mobile-nav"><summary aria-label="Open navigation">${MENU}</summary><div class="mobile-nav-menu">${links}<a href="${base}#pricing" data-intent="pay">See pricing</a><a href="/login" data-app-login>Log in</a><a class="btn primary" href="${base}#start" data-intent="demo">Book a free demo</a></div></details></div></nav>`;
 }
 
@@ -632,7 +632,7 @@ export function marketingFooter(base = "") {
   ${col("Product", [[`${base}#product`, "Overview"], [`${base}#roles`, "For every role"], [`${base}#solutions`, "Workflows"], [`${base}#pricing`, "Pricing", ' data-intent="pay"']])}
   ${col("Modules", [[`${base}#solutions`, "Fees & receipts"], [`${base}#roles`, "Attendance"], [`${base}#roles`, "Exams & report cards"], [`${base}#roles`, "Parent app"]])}
   ${col("Resources", [["/blog", "Blog"], [`${base}#support`, "Support"], [`${base}#faq`, "FAQ"], [`${base}#start`, "Book a demo", ' data-intent="demo"'], ["/login", "Log in", " data-app-login"]])}
-  ${col("Company", [["mailto:support@anekio.com", "Contact"], ["/privacy", "Privacy"], ["/terms", "Terms"], ["/data-deletion", "Data deletion"]])}
+  ${col("Company", [["/partners", "Partner program"], ["mailto:support@anekio.com", "Contact"], ["/privacy", "Privacy"], ["/terms", "Terms"], ["/data-deletion", "Data deletion"]])}
 </div>
 <div class="footer-word" aria-hidden="true">anekio</div>
 <div class="footer-base"><span>© ${new Date().getFullYear()} Anekio. Made in India.</span><nav><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="mailto:support@anekio.com">Contact</a></nav></div></div></footer>`;

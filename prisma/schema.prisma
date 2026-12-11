@@ -2312,3 +2312,30 @@ model SalaryRevision {
   @@index([staffMemberId, effectiveFrom])
   @@index([orgId])
 }
+
+/// Someone who applied to the Anekio partner program from anekio.com/partners.
+model PartnerApplication {
+  id          String   @id @default(cuid())
+  name        String
+  phone       String
+  email       String   @default("")
+  city        String   @default("")
+  /// TEACHER, PRINCIPAL, SCHOOL_USER, CONSULTANT, RESELLER or OTHER.
+  role        String   @default("OTHER")
+  /// The school they work at or use Anekio in, when they gave one.
+  schoolName  String   @default("")
+  /// How many schools they can reach, in their words (e.g. "5-10").
+  schoolsKnown String  @default("")
+  /// Schools they want to refer first.
+  firstSchools String  @default("")
+  /// NEW, CONTACTED, APPROVED or REJECTED.
+  status      String   @default("NEW")
+  /// Short code given on approval, e.g. RAHUL25, for tracking later.
+  code        String   @default("")
+  notes       String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([createdAt])
+  @@index([phone])
+}

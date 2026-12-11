@@ -14,6 +14,7 @@ import QRCode from "qrcode";
 import { recentSupportSessions, supportUsersForOrg } from "./support-session";
 import { listWhatsAppConnections, listWhatsAppTemplates, recentWhatsAppEvents, whatsAppStats, whatsappCloudConfig } from "./whatsapp-cloud";
 import { ORG_FEATURES, parseOrgFeatures } from "./org-features";
+import { listPartnerApplications, PARTNER_ROLES, PARTNER_STATUSES } from "./partner-program";
 function escapeHtml(value: unknown) {
   return String(value ?? "")
     .replace(/&/g, "&amp;")
@@ -93,6 +94,7 @@ function icon(name: string) {
     dashboard: "⌂",
     leads: "👥",
     demos: "📅",
+    partners: "🤝",
     deals: "🤝",
     organisations: "🏫",
     subscriptions: "💳",
@@ -115,7 +117,7 @@ function icon(name: string) {
 function adminDocument(input: { title: string; basePath: string; session: SaasAdminSession; view: string; body: string; flash?: string; error?: string }) {
   const groups: { label: string; items: [string, string][] }[] = [
     { label: "", items: [["dashboard", "Dashboard"]] },
-    { label: "CRM", items: [["leads", "Leads"], ["demos", "Demos"], ["deals", "Deals"]] },
+    { label: "CRM", items: [["leads", "Leads"], ["demos", "Demos"], ["deals", "Deals"], ["partners", "Partners"]] },
     { label: "Customers", items: [["organisations", "Organisations"], ["subscriptions", "Subscriptions"]] },
     { label: "Billing", items: [["invoices", "Invoices"], ["payments", "Payments"], ["pricing", "Pricing"], ["payment-links", "Payment links"]] },
     { label: "Operations", items: [["health", "Health"], ["onboarding", "Onboarding"], ["followups", "Follow-ups"], ["usage", "Usage"], ["support", "Support"], ["app-version", "App version"]] },
@@ -1019,6 +1021,21 @@ export async function adminPortalHtml(input: {
           `<tr><td>${dateTimeLabel(d.scheduledAt)}</td><td><a href="${baseUrl(input.basePath, { view: "lead", id: d.orgId })}">${escapeHtml(d.org.schoolName)}</a></td><td>${escapeHtml(d.assignedTo || d.org.assignedOwner || "Unassigned")}</td><td>${badge(d.status)}</td><td>${d.status === "SCHEDULED" ? `<form method="post" action="${input.basePath}/crm/demos/${d.id}/complete">${csrfField(input.session)}<button class="btn">Mark completed</button></form>` : ""}</td></tr>`
       )
       .join("")}</tbody></table>` : empty("No demos yet", "Schedule a demo from a lead page.")}</div></section>`;
+  } else if (view === "partners") {
+    const status = PARTNER_STATUSES.includes((input.tab || "") as never) ? input.tab : "";
+    const rows = await listPartnerApplications(status);
+    const counts = await prisma.partnerApplication.groupBy({ by: ["status"], _count: { _all: true } });
+    const count = (s: string) => counts.find((c) => c.status === s)?._count._all || 0;
+    const total = counts.reduce((n, c) => n + c._count._all, 0);
+    const filterLink = (s: string, label: string, n: number) =>
+      `<a class="btn${status === s ? " primary" : ""}" href="${baseUrl(input.basePath, s ? { view: "partners", tab: s } : { view: "partners" })}">${label} · ${n}</a>`;
+    const roleLabel = (r: string) => PARTNER_ROLES.find(([k]) => k === r)?.[1] || r;
+    body = `${pageHead("Partners", "Applications from anekio.com/partners. Call them, then approve and give a code.", `<a class="btn" href="/partners" target="_blank" rel="noopener">Open partner page ↗</a>`)}<div class="actions" style="margin-bottom:14px">${filterLink("", "All", total)}${PARTNER_STATUSES.map((s) => filterLink(s, s.charAt(0) + s.slice(1).toLowerCase(), count(s))).join("")}</div><section class="panel"><div class="table-wrap">${rows.length ? `<table><thead><tr><th>Applied</th><th>Partner</th><th>Who</th><th>Reach</th><th>Status & notes</th></tr></thead><tbody>${rows
+      .map(
+        (p) =>
+          `<tr><td class="small muted">${dateTimeLabel(p.createdAt)}</td><td><strong>${escapeHtml(p.name)}</strong><div class="small"><a href="https://wa.me/91${escapeHtml(p.phone)}" target="_blank" rel="noopener">${escapeHtml(p.phone)}</a>${p.email ? ` · ${escapeHtml(p.email)}` : ""}</div><div class="muted small">${escapeHtml(p.city || "City not given")}</div></td><td>${escapeHtml(roleLabel(p.role))}${p.schoolName ? `<div class="muted small">${escapeHtml(p.schoolName)}</div>` : ""}</td><td>${escapeHtml(p.schoolsKnown || "—")}${p.firstSchools ? `<div class="muted small" style="max-width:260px;white-space:pre-wrap">${escapeHtml(p.firstSchools)}</div>` : ""}</td><td><form method="post" action="${input.basePath}/partners/${encodeURIComponent(p.id)}" class="stack" style="min-width:240px">${csrfField(input.session)}<input type="hidden" name="tab" value="${escapeHtml(status || "")}"><div class="actions">${badge(p.status)}<select name="status">${PARTNER_STATUSES.map((s) => `<option${s === p.status ? " selected" : ""}>${s}</option>`).join("")}</select><input name="code" placeholder="Code e.g. RAHUL25" value="${escapeHtml(p.code)}" style="max-width:150px"></div><textarea name="notes" placeholder="Notes" rows="2">${escapeHtml(p.notes)}</textarea><button class="btn">Save</button></form></td></tr>`
+      )
+      .join("")}</tbody></table>` : empty("No partner applications yet", "Share anekio.com/partners. Applications show up here.")}</div></section>`;
   } else if (view === "organisations" || view === "new-org") {
     if (view === "new-org") body = `${pageHead("Add organisation", "Create the customer record. Subscription stays a separate object.")}<section class="panel"><div class="panel-body">${orgForm(input.basePath, input.session, undefined, false, await getSitePricing())}</div></section>`;
     else

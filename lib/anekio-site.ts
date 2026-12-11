@@ -1774,7 +1774,7 @@ Sitemap: ${pageUrl("/sitemap.xml")}
 }
 
 export function sitemapXml() {
-  const urls = ["/", "/features", "/pricing", ...blogSitemapPaths()].map(
+  const urls = ["/", "/features", "/pricing", "/partners", ...blogSitemapPaths()].map(
     (path) => `<url><loc>${escapeHtml(pageUrl(path))}</loc><changefreq>weekly</changefreq><priority>${path === "/" ? "1.0" : "0.8"}</priority></url>`
   );
   return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.join("")}</urlset>`;

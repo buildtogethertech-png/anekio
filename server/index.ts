@@ -117,6 +117,7 @@ import { connectWhatsApp, connectWhatsAppManual, createWhatsAppTemplate, disconn
 import { paymentLinkHtml } from "../lib/anekio-paylink";
 import { appPlatform, saveAppVersionRules, updateStatusFor } from "../lib/app-version";
 import { dataDeletionHtml, privacyPolicyHtml, termsHtml } from "../lib/privacy-policy";
+import { createPartnerApplication, notifyPartnerApplication, partnerPageHtml, partnerThanksHtml, updatePartnerApplication } from "../lib/partner-program";
 import {
   ADMIN_OAUTH_COOKIE,
   ADMIN_SESSION_COOKIE,
@@ -1097,6 +1098,43 @@ app.get("/blog/:slug", (req, res, next) => {
   if (!html) return sendError(res, 404, "Article not found");
   res.setHeader("Cache-Control", "public, max-age=600");
   res.type("html").send(html);
+});
+
+app.get(["/partners", "/partner", "/partner-program"], async (req, res, next) => {
+  if (isAdminHost(req) || isAppHost(req) || isConnectHost(req) || schoolSlugHost(req)) return next();
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.type("html").send(await partnerPageHtml());
+});
+
+app.post("/partners", async (req, res, next) => {
+  if (isAdminHost(req) || isAppHost(req) || isConnectHost(req) || schoolSlugHost(req)) return next();
+  const body = (req.body || {}) as Record<string, unknown>;
+  if (String(body.website || "").trim()) return res.type("html").send(partnerThanksHtml(String(body.name || "")));
+  if (!allowPublicDemoRequest(req)) return res.status(429).type("html").send(await partnerPageHtml("Please wait a few minutes and try again.", body));
+  try {
+    const saved = await createPartnerApplication(body);
+    if (saved?.isNew) {
+      const adminUrl = `${requestOrigin(req).replace(/\/$/, "")}/anekio-admin?view=partners`;
+      void notifyPartnerApplication(saved.row, adminUrl);
+    }
+    res.type("html").send(partnerThanksHtml(saved?.row.name || String(body.name || "")));
+  } catch (e) {
+    res.status(400).type("html").send(await partnerPageHtml(e instanceof Error ? e.message : "Could not save. Please try again.", body));
+  }
+});
+
+app.post(["/partners/:id", "/anekio-admin/partners/:id"], async (req, res, next) => {
+  if (!adminRouteRequest(req)) return next();
+  const session = requireAdminAction(req, res);
+  if (!session) return;
+  const basePath = adminBase(req);
+  const tab = /^[A-Z]{3,12}$/.test(String(req.body?.tab || "")) ? `&tab=${req.body.tab}` : "";
+  try {
+    const row = await updatePartnerApplication(String(req.params.id || ""), req.body || {});
+    res.redirect(303, `${basePath || "/"}?view=partners${tab}&saved=${encodeURIComponent(`Saved ${row.name}.`)}`);
+  } catch (e) {
+    res.redirect(303, `${basePath || "/"}?view=partners${tab}&error=${encodeURIComponent(e instanceof Error ? e.message : "Could not save.")}`);
+  }
 });
 
 app.get("/privacy", (_req, res) => {
