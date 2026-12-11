@@ -325,149 +325,59 @@ export async function partnerPageHtml(message = "", values: PartnerInput = {}) {
 
   const slabs = PARTNER_SLABS.map((s, i) => {
     const when = s.to ? `${s.from}–${s.to} schools a month` : `${s.from}+ schools a month`;
-    const blurb = [
-      "Start with the schools you already know. Every school pays you.",
-      "Bring a few schools a month and earn a quarter of each first year.",
-      "Serious partners. Take schools from paper to digital every week.",
-    ][i];
-    return `<article class="pp-slab${i === 2 ? " top" : ""}">${i === 2 ? `<span class="pp-flag">Best earning</span>` : ""}<div class="pp-when">${when}</div><div class="pp-pct">${s.percent}%<small> of first year</small></div><p>${blurb}</p><span class="pp-per">${per(s.percent)}</span></article>`;
+    return `<article class="pp-slab${i === 2 ? " top" : ""}">${i === 2 ? `<span class="pp-flag">Best earning</span>` : ""}<div class="pp-when">${when}</div><div class="pp-pct">${s.percent}%<small> of first year</small></div><span class="pp-per">${per(s.percent)}</span></article>`;
   }).join("");
-
-  const why: [keyof typeof ICON, string, string][] = [
-    ["fees", "Fees on UPI, receipts by itself", "Parents pay by UPI or link. Receipts and reminders go out without the office lifting a finger."],
-    ["chat", "WhatsApp alerts parents love", "Absent alerts, fee reminders and notices reach parents on WhatsApp."],
-    ["cal", "Attendance in seconds", "Teachers mark on the phone. Staff check in by location or QR."],
-    ["doc", "Report cards in one click", "Marks, exams, report cards, ID cards and certificates, printed ready."],
-    ["phone", "Apps for parents and teachers", "Android app for every role, plus the web office portal."],
-    ["tag", "One fixed price, no bargaining", `₹${rate} per student per month. The same price for every school, so selling is easy.`],
-  ];
-
-  const who: [string, string, string][] = [
-    ["Teachers", "You know your school and the schools around you. Bring them to digital.", "Extra income every month"],
-    ["Principals & owners", "Your school runs on Anekio. Tell the schools in your network.", "Earn while you help others"],
-    ["Education consultants", "You already visit schools. Add Anekio to what you offer.", "₹50,000+ a month at 5–7 schools"],
-    ["IT & software sellers", "Schools ask you for software. Sell one that sells itself.", "Top slab: 40%"],
-  ];
 
   const body = `
 <section class="pp-hero">
   <div class="wrap">
     <div>
       <span class="pp-pill"><i></i>Anekio Partner Program</span>
-      <h1>Take schools from paper to digital. <span class="pp-money">Earn ₹50,000+ a month.</span></h1>
-      <p class="pp-sub">Bring <b>5–7 schools a month</b> to Anekio and earn <b>40% of every school's first year</b>. Start with even one school: every school pays you.</p>
-      <div class="pp-badges"><span>${ICON.check}Zero investment</span><span>${ICON.check}Up to 40% per school</span><span>${ICON.check}Paid within 30 days</span></div>
+      <h1>Bring schools to Anekio. <span class="pp-money">Earn ₹50,000+ a month.</span></h1>
+      <p class="pp-sub">Earn up to <b>40% of every school's first year</b>. Free to join.</p>
+      <div class="pp-badges"><span>${ICON.check}Zero investment</span><span>${ICON.check}Paid within 30 days</span></div>
     </div>
     <div class="pp-card" id="join">
       <h2>Become a partner</h2>
-      <p class="pp-card-sub">Takes 1 minute. No fees, no targets.</p>
+      <p class="pp-card-sub">Takes 1 minute.</p>
       <div class="pp-steps" aria-hidden="true"><i class="on"></i><i data-pp-dot2></i></div>
       ${form(message, values)}
     </div>
   </div>
 </section>
 
-<div class="pp-trust"><div class="wrap"><span>${ICON.check}Built for Indian schools</span><span>${ICON.check}Fees, attendance, exams, WhatsApp in one app</span><span>${ICON.check}One fixed price</span><span>${ICON.check}Set up in a day</span></div></div>
-
 <section class="pp-sec" id="earn">
   <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">How you earn</span><h2 class="section-title">The more schools you bring, the more you earn on each</h2><p class="lead">Your share of each school's first-year payment depends on how many schools you bring that month.</p></div>
+    <div class="pp-head"><h2 class="section-title">How much you earn</h2><p class="lead">The more schools you bring in a month, the bigger your share of each.</p></div>
     <div class="pp-slabs">${slabs}</div>
-    <p class="pp-note">The rate applies to every school that month. A school counts in the month its first payment clears. Examples use today's price of ₹${rate} per student per month.</p>
-  </div>
-</section>
-
-<section class="pp-sec soft" id="calculator">
-  <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">Earnings calculator</span><h2 class="section-title">See what you can earn</h2><p class="lead">Move the sliders. Bigger schools pay you more.</p></div>
-    <div class="pp-calc" data-rate="${rate}" data-min="${minimum}">
+    <div class="pp-calc" data-rate="${rate}" data-min="${minimum}" style="margin-top:28px">
       <div class="pp-calc-in">
-        <div class="pp-range"><label for="pp-n">Schools you bring a month <b id="pp-n-out">5</b></label><input id="pp-n" type="range" min="1" max="10" step="1" value="5"><div class="pp-ticks"><span>1</span><span>5</span><span>10</span></div></div>
-        <div class="pp-range"><label for="pp-s">Students per school <b id="pp-s-out">500</b></label><input id="pp-s" type="range" min="100" max="2000" step="50" value="500"><div class="pp-ticks"><span>100</span><span>1,000</span><span>2,000</span></div></div>
-        <p class="fine" style="margin:0;color:var(--muted)">A school pays ₹${rate} per student per month${minimum ? `, at least ₹${inr(minimum)} a year` : ""}. You earn your slab's share of its first year.</p>
+        <div class="pp-range"><label for="pp-n">Schools a month <b id="pp-n-out">5</b></label><input id="pp-n" type="range" min="1" max="10" step="1" value="5"></div>
+        <div class="pp-range"><label for="pp-s">Students per school <b id="pp-s-out">500</b></label><input id="pp-s" type="range" min="100" max="2000" step="50" value="500"></div>
       </div>
       <div class="pp-calc-out" aria-live="polite">
         <span class="pp-slabtag" id="pp-slab">40% slab</span>
         <div><div class="pp-k">You earn every month</div><div class="pp-big" id="pp-month">₹0</div></div>
         <div class="pp-row"><div><div class="pp-k">In a year</div><div class="pp-mid" id="pp-year">₹0</div></div><div><div class="pp-k">Per school</div><div class="pp-mid" id="pp-per">₹0</div></div></div>
-        <a class="btn primary" href="#join">Start earning</a>
       </div>
     </div>
-    <p class="pp-note">Example only. What you earn depends on the schools you bring and their size.</p>
+    <p class="pp-note">Example only. Schools pay ₹${rate} per student per month. What you earn depends on the schools you bring.</p>
   </div>
 </section>
 
-<section class="pp-sec" id="why">
+<section class="pp-sec soft" id="rules">
   <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">Why schools say yes</span><h2 class="section-title">Easy to sell, because it makes the office's life easier</h2></div>
-    <div class="pp-grid">${why.map(([ic, h, p]) => `<article class="pp-tile"><i>${ICON[ic]}</i><h3>${h}</h3><p>${p}</p></article>`).join("")}</div>
-  </div>
-</section>
-
-<section class="pp-sec soft">
-  <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">Who can join</span><h2 class="section-title">Anyone who knows schools</h2></div>
-    <div class="pp-who">${who.map(([h, p, b]) => `<article><h3>${h}</h3><p>${p}</p><b>${b}</b></article>`).join("")}</div>
-  </div>
-</section>
-
-<section class="pp-sec">
-  <div class="wrap">
-    <div class="pp-school">
-      <div><span class="eyebrow">Already using Anekio?</span><h2 class="section-title">Your school made the switch. Help the next one.</h2><p class="lead">You know what changed: fees on time, no registers, parents informed. Tell the schools you know, and earn on every one that joins.</p></div>
-      <ul>
-        <li>${ICON.check}Share how Anekio made your work easier</li>
-        <li>${ICON.check}We give the demo and set the school up</li>
-        <li>${ICON.check}You earn on every school that joins</li>
-        <li><a class="btn primary" href="#join">Refer a school</a></li>
-      </ul>
-    </div>
-  </div>
-</section>
-
-<section class="pp-sec soft">
-  <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">How it works</span><h2 class="section-title">Three steps</h2></div>
+    <div class="pp-head"><h2 class="section-title">How it works</h2></div>
     <div class="pp-how">
-      <article><h3>Join free</h3><p>Fill the form. We call you, explain everything and share a demo login.</p></article>
-      <article><h3>Bring schools</h3><p>Tell us about a school before it buys, or give the demo yourself. We set the school up.</p></article>
-      <article><h3>Get paid</h3><p>Your share is paid by UPI or bank within 30 days of the school's payment.</p></article>
+      <article><h3>Join free</h3><p>We call you and share a demo login.</p></article>
+      <article><h3>Bring schools</h3><p>Tell us about a school before it buys. We set it up.</p></article>
+      <article><h3>Get paid</h3><p>By UPI or bank, within 30 days of the school's payment.</p></article>
     </div>
-  </div>
-</section>
-
-<section class="pp-sec" id="rules">
-  <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">Simple rules</span><h2 class="section-title">Clear from day one</h2></div>
-    <div class="pp-rules"><ul>
-      <li>${ICON.check}<span>You earn a share of the <b>school's first-year payment</b>: 10% for 1–2 schools in a month, 25% for 3–4, 40% for 5 or more. The rate applies to every school that month.</span></li>
-      <li>${ICON.check}<span>A school counts in the month its <b>first payment clears</b>.</span></li>
-      <li>${ICON.check}<span><b>One fixed price</b> for every school. Partners can't give discounts. Offers come only as Anekio coupons, open to all.</span></li>
-      <li>${ICON.check}<span>Commission is on the amount the school actually paid, <b>excluding GST</b>.</span></li>
-      <li>${ICON.check}<span>Paid by UPI or bank transfer <b>within 30 days</b> of the school's payment. If a payment is refunded, its commission is cancelled.</span></li>
-      <li>${ICON.check}<span>Tell us about a school <b>before it buys</b>. The first partner to tell us about a school gets it.</span></li>
-      <li>${ICON.check}<span>TDS is deducted as per Indian tax rules, where it applies. Anekio may update these rules with 30 days' notice; commission already earned is never reduced.</span></li>
+    <div class="pp-rules" style="margin-top:28px"><ul>
+      <li>${ICON.check}<span>One fixed price for every school. No discounts; only Anekio coupons.</span></li>
+      <li>${ICON.check}<span>Your share is of the amount paid, excluding GST. Refunds cancel it. TDS as per law.</span></li>
+      <li>${ICON.check}<span>A school counts in the month its first payment clears. The first partner to tell us about it gets it.</span></li>
     </ul></div>
-  </div>
-</section>
-
-<section class="pp-sec soft">
-  <div class="wrap">
-    <div class="pp-head"><span class="eyebrow">Questions</span><h2 class="section-title">Partner FAQ</h2></div>
-    <div class="pp-faq">
-      <details><summary>Does it cost anything to join?</summary><p>No. Joining is free, and there are no targets or fees.</p></details>
-      <details><summary>Do I need to be technical?</summary><p>No. Tell us about the school, or show the demo we give you. We do the setup and training.</p></details>
-      <details><summary>Can I give a school a discount?</summary><p>No. Every school pays the same price. When Anekio runs an offer, it comes as a coupon that every partner can use.</p></details>
-      <details><summary>Who gives the demo?</summary><p>You can, with our demo login, or we can. Either way the school counts for you if you told us about it first.</p></details>
-      <details><summary>How do I tell you about a school?</summary><p>Message us on WhatsApp with the school's name, city and contact, before the school buys.</p></details>
-      <details><summary>When and how am I paid?</summary><p>Within 30 days of the school's payment clearing, by UPI or bank transfer.</p></details>
-    </div>
-  </div>
-</section>
-
-<section class="pp-sec">
-  <div class="wrap">
-    <div class="pp-final"><h2>Every school still on paper is your next ₹${inr((ex500 * 40) / 100)}.</h2><p>Join free today. We'll call you within 2 working days.</p><a class="btn primary" href="#join">Become a partner</a></div>
   </div>
 </section>
 
