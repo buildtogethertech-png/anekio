@@ -139,20 +139,20 @@ const CSS = `
 body.partners-page{background:#fff;margin:0}
 body.partners-page a{color:inherit;text-decoration:none}
 body.partners-page .pp-agree a,body.partners-page .pp-faq a{color:var(--brand);text-decoration:underline}
-.pp-hero{position:relative;background:#08090c;color:#fff;overflow:hidden;overflow:clip;padding:clamp(48px,7vw,96px) 0 clamp(56px,7vw,96px)}
-.pp-hero:before{content:"";position:absolute;inset:-30% -10% auto -10%;height:120%;background:radial-gradient(600px 380px at 18% 30%,rgba(37,99,235,.45),transparent 65%),radial-gradient(520px 360px at 85% 20%,rgba(34,197,94,.28),transparent 62%),radial-gradient(480px 320px at 70% 95%,rgba(245,185,63,.18),transparent 60%);pointer-events:none}
-.pp-hero:after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.05) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.05) 1px,transparent 1px);background-size:56px 56px;mask-image:radial-gradient(ellipse 80% 70% at 40% 40%,#000 20%,transparent 75%);pointer-events:none}
+.pp-hero{position:relative;background:#fff;color:var(--ink);overflow:hidden;overflow:clip;padding:clamp(40px,6vw,80px) 0 clamp(48px,6vw,80px);border-bottom:1px solid var(--line)}
+.pp-hero:before{content:none}
+.pp-hero:after{content:none}
 .pp-hero .wrap{position:relative;z-index:1;display:grid;grid-template-columns:1.1fr .9fr;gap:clamp(28px,5vw,64px);align-items:center}
-.pp-pill{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.14);font:500 14px/1 var(--font);color:#dbe4f0}
+.pp-pill{display:inline-flex;align-items:center;gap:8px;padding:7px 12px;border-radius:999px;background:#eff6ff;border:1px solid #dbeafe;font:500 14px/1 var(--font);color:#1d4ed8}
 .pp-pill i{width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 4px rgba(34,197,94,.2)}
-.pp-hero h1{font-size:clamp(38px,5.4vw,68px);line-height:1.02;letter-spacing:-.045em;margin:20px 0 18px;color:#fff}
-.pp-hero h1 .pp-money{background:linear-gradient(90deg,#4ade80,#22c55e 45%,#a3e635);-webkit-background-clip:text;background-clip:text;color:transparent;white-space:nowrap}
-.pp-hero .pp-sub{font-size:clamp(17px,1.5vw,20px);line-height:1.55;color:#b8c2d0;max-width:34em;margin:0}
-.pp-hero .pp-sub b{color:#fff;font-weight:600}
+.pp-hero h1{font-size:clamp(36px,4.6vw,58px);line-height:1.06;letter-spacing:-.04em;margin:20px 0 16px;color:var(--ink)}
+.pp-hero h1 .pp-money{color:#16a34a;white-space:nowrap}
+.pp-hero .pp-sub{font-size:clamp(17px,1.4vw,19px);line-height:1.55;color:var(--muted);max-width:34em;margin:0}
+.pp-hero .pp-sub b{color:var(--ink);font-weight:600}
 .pp-badges{display:flex;flex-wrap:wrap;gap:10px;margin-top:26px}
-.pp-badges span{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);font:500 14px/1 var(--font);color:#e6ecf4}
-.pp-badges svg{width:15px;height:15px;color:#4ade80}
-.pp-card{background:#fff;color:var(--ink);border-radius:22px;padding:clamp(22px,3vw,32px);box-shadow:0 30px 80px rgba(0,0,0,.45),0 0 0 1px rgba(255,255,255,.06)}
+.pp-badges span{display:inline-flex;align-items:center;gap:8px;padding:9px 14px;border-radius:999px;background:#fff;border:1px solid var(--line-2);font:500 14px/1 var(--font);color:var(--ink-2)}
+.pp-badges svg{width:15px;height:15px;color:#16a34a}
+.pp-card{background:#fff;color:var(--ink);border-radius:20px;padding:clamp(22px,3vw,32px);border:1px solid var(--line);box-shadow:0 12px 36px rgba(11,13,18,.08)}
 .pp-card h2{font-size:clamp(24px,2.4vw,30px);letter-spacing:-.035em;margin:0 0 6px}
 .pp-card .pp-card-sub{margin:0 0 16px;color:var(--muted);font-size:15px}
 .pp-steps{display:flex;gap:6px;margin:0 0 18px}.pp-steps i{height:6px;width:44px;border-radius:99px;background:#e7e9ee}.pp-steps i.on{background:var(--brand)}
@@ -190,22 +190,22 @@ body.partners-page .pp-agree a,body.partners-page .pp-faq a{color:var(--brand);t
 .pp-slab .pp-pct small{font-size:.4em;letter-spacing:-.02em;color:var(--muted);font-weight:500}
 .pp-slab p{margin:0;color:var(--ink-2);font-size:15px;line-height:1.5}
 .pp-slab .pp-per{display:inline-block;margin-top:14px;padding:6px 10px;border-radius:999px;background:#f0f6ff;color:#1d4ed8;font:600 13px var(--font)}
-.pp-slab.top{background:linear-gradient(160deg,#0b1220,#0f2a5c);border-color:transparent;color:#fff;box-shadow:0 26px 60px rgba(15,42,92,.35)}
-.pp-slab.top .pp-when,.pp-slab.top p{color:#c7d3e6}.pp-slab.top .pp-pct{color:#4ade80}.pp-slab.top .pp-per{background:rgba(74,222,128,.14);color:#86efac}
+.pp-slab.top{background:#f0fdf4;border-color:#bbf7d0;color:var(--ink);box-shadow:none}
+.pp-slab.top .pp-when,.pp-slab.top p{color:var(--muted)}.pp-slab.top .pp-pct{color:#16a34a}.pp-slab.top .pp-per{background:#dcfce7;color:#15803d}
 .pp-slab .pp-flag{position:absolute;top:-12px;right:18px;padding:5px 10px;border-radius:999px;background:#22c55e;color:#04210f;font:600 12px var(--font)}
 .pp-note{text-align:center;color:var(--muted);font-size:14px;margin:22px auto 0;max-width:60ch}
-.pp-calc{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:24px;overflow:hidden;background:#fff;box-shadow:0 22px 60px rgba(11,13,18,.06)}
+.pp-calc{display:grid;grid-template-columns:1fr 1fr;gap:0;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:#fff}
 .pp-calc-in{padding:clamp(22px,3vw,36px);display:grid;gap:26px;align-content:start}
 .pp-range label{display:flex;justify-content:space-between;align-items:baseline;font:500 15px var(--font);color:var(--ink-2);margin-bottom:12px}
 .pp-range label b{font:600 22px var(--font);color:var(--ink);letter-spacing:-.02em}
 .pp-range input[type=range]{width:100%;accent-color:var(--brand);height:6px}
 .pp-range .pp-ticks{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:6px}
-.pp-calc-out{background:linear-gradient(160deg,#0b1220,#0f2a5c);color:#fff;padding:clamp(22px,3vw,36px);display:grid;gap:18px;align-content:center}
-.pp-calc-out .pp-k{font:500 14px var(--font);color:#9fb0c8}
-.pp-big{font:600 clamp(40px,5vw,60px)/1 var(--font);letter-spacing:-.045em;color:#4ade80}
+.pp-calc-out{background:#f7f8fa;border-left:1px solid var(--line);color:var(--ink);padding:clamp(22px,3vw,36px);display:grid;gap:18px;align-content:center}
+.pp-calc-out .pp-k{font:500 14px var(--font);color:var(--muted)}
+.pp-big{font:600 clamp(40px,5vw,56px)/1 var(--font);letter-spacing:-.045em;color:#16a34a}
 .pp-mid{font:600 clamp(24px,2.6vw,32px)/1.1 var(--font);letter-spacing:-.03em}
-.pp-calc-out .pp-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding-top:18px;border-top:1px solid rgba(255,255,255,.12)}
-.pp-calc-out .pp-slabtag{display:inline-flex;align-self:start;justify-self:start;padding:6px 11px;border-radius:999px;background:rgba(255,255,255,.1);font:600 13px var(--font)}
+.pp-calc-out .pp-row{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding-top:18px;border-top:1px solid var(--line)}
+.pp-calc-out .pp-slabtag{display:inline-flex;align-self:start;justify-self:start;padding:6px 11px;border-radius:999px;background:#dcfce7;color:#15803d;font:600 13px var(--font)}
 .pp-calc-out .btn{justify-self:start}
 .pp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
 .pp-tile{border:1px solid var(--line);border-radius:18px;padding:22px;background:#fff}
@@ -248,7 +248,7 @@ body.partners-page .pp-agree a,body.partners-page .pp-faq a{color:var(--brand);t
 .pp-thanks .pp-tick svg{width:34px;height:34px}
 .pp-thanks h1{font-size:clamp(32px,4vw,44px);letter-spacing:-.04em;margin:0 0 10px}
 .pp-share{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:24px}
-@media(max-width:960px){.pp-hero .wrap,.pp-calc,.pp-school{grid-template-columns:1fr}.pp-who{grid-template-columns:1fr 1fr}.pp-grid,.pp-how,.pp-slabs{grid-template-columns:1fr}}
+@media(max-width:960px){.pp-hero .wrap,.pp-calc,.pp-school{grid-template-columns:1fr}.pp-calc-out{border-left:0;border-top:1px solid var(--line)}.pp-who{grid-template-columns:1fr 1fr}.pp-grid,.pp-how,.pp-slabs{grid-template-columns:1fr}}
 @media(max-width:560px){.pp-who,.pp-two{grid-template-columns:1fr}.pp-calc-out .pp-row{grid-template-columns:1fr}.pp-hero h1 .pp-money{white-space:normal}}
 `;
 
@@ -272,7 +272,7 @@ function pageShell(opts: { title: string; description: string; path: string; bod
   ${marketingHead()}${marketingCss()}<style>${CSS}</style>
 </head>
 <body class="marketing-page partners-page">
-${marketingNav("/")}
+${marketingNav("/", true)}
 <main>${opts.body}</main>
 <div class="mk-end">${marketingFooter("/")}</div>
 ${marketingScript()}
