@@ -248,8 +248,30 @@ body.partners-page .pp-agree a,body.partners-page .pp-faq a{color:var(--brand);t
 .pp-thanks .pp-tick svg{width:34px;height:34px}
 .pp-thanks h1{font-size:clamp(32px,4vw,44px);letter-spacing:-.04em;margin:0 0 10px}
 .pp-share{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;margin-top:24px}
-@media(max-width:960px){.pp-hero .wrap,.pp-calc,.pp-school{grid-template-columns:1fr}.pp-calc-out{border-left:0;border-top:1px solid var(--line)}.pp-who{grid-template-columns:1fr 1fr}.pp-grid,.pp-how,.pp-slabs{grid-template-columns:1fr}}
-@media(max-width:560px){.pp-who,.pp-two{grid-template-columns:1fr}.pp-calc-out .pp-row{grid-template-columns:1fr}.pp-hero h1 .pp-money{white-space:normal}}
+.pp-love{display:grid;grid-template-columns:repeat(4,1fr);gap:18px}
+.pp-love article{border:1px solid var(--line);border-radius:18px;background:#fff;overflow:hidden;display:flex;flex-direction:column;transition:transform .25s ease,box-shadow .25s ease}
+.pp-love article:hover{transform:translateY(-4px);box-shadow:0 18px 40px rgba(11,13,18,.07)}
+.pp-vis{padding:20px;background:#f7f8fa;border-bottom:1px solid var(--line);min-height:190px;display:grid;align-items:center}
+.pp-mock{background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font:500 12px/1.45 var(--font);color:var(--ink-2);box-shadow:0 6px 16px rgba(11,13,18,.05)}
+.pp-mock .t{display:flex;justify-content:space-between;align-items:center;font:600 12px var(--font);color:var(--ink);margin-bottom:8px}
+.pp-mock .r{display:flex;justify-content:space-between;padding:3px 0;border-bottom:1px dashed #eef0f3}
+.pp-mock .r:last-child{border-bottom:0}
+.pp-mock .ok{color:#15803d;font-weight:600}
+.pp-mock .tag{display:inline-block;padding:2px 7px;border-radius:999px;background:#dcfce7;color:#15803d;font:600 10.5px var(--font)}
+.pp-mock .tag.blue{background:#dbeafe;color:#1d4ed8}
+.pp-mock .tag.red{background:#fee2e2;color:#b91c1c}
+.pp-wa{background:#e7f6ee;border:0;border-radius:12px;padding:12px}
+.pp-wa .b{background:#fff;border-radius:10px 10px 10px 2px;padding:8px 10px;margin-bottom:8px;font:500 12px/1.45 var(--font);color:var(--ink-2);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.pp-wa .b:last-child{margin-bottom:0}.pp-wa .b small{display:block;text-align:right;color:#8a94a3;font-size:10px;margin-top:2px}
+.pp-wa .h{font:600 12px var(--font);color:#15803d;margin-bottom:8px}
+.pp-dots{display:grid;grid-template-columns:repeat(8,1fr);gap:5px;margin:8px 0}
+.pp-dots i{height:16px;border-radius:5px;background:#dcfce7}.pp-dots i.a{background:#fee2e2}
+.pp-love .txt{padding:18px 20px 22px}
+.pp-love h3{margin:0 0 6px;font-size:18px;letter-spacing:-.02em}
+.pp-love p{margin:0;color:var(--muted);font-size:15px;line-height:1.5}
+.pp-cta{text-align:center;margin-top:30px}
+@media(max-width:960px){.pp-love{grid-template-columns:1fr 1fr}.pp-hero .wrap,.pp-calc,.pp-school{grid-template-columns:1fr}.pp-calc-out{border-left:0;border-top:1px solid var(--line)}.pp-who{grid-template-columns:1fr 1fr}.pp-grid,.pp-how,.pp-slabs{grid-template-columns:1fr}}
+@media(max-width:560px){.pp-love{grid-template-columns:1fr}.pp-who,.pp-two{grid-template-columns:1fr}.pp-calc-out .pp-row{grid-template-columns:1fr}.pp-hero h1 .pp-money{white-space:normal}}
 `;
 
 function pageShell(opts: { title: string; description: string; path: string; body: string }) {
@@ -343,6 +365,31 @@ export async function partnerPageHtml(message = "", values: PartnerInput = {}) {
       <div class="pp-steps" aria-hidden="true"><i class="on"></i><i data-pp-dot2></i></div>
       ${form(message, values)}
     </div>
+  </div>
+</section>
+
+<section class="pp-sec soft" id="why">
+  <div class="wrap">
+    <div class="pp-head"><span class="eyebrow">Easy to recommend</span><h2 class="section-title">Why schools will love Anekio</h2><p class="lead">One simple app for the school office, teachers and parents: fees, attendance, exams and notices, on web and Android.</p></div>
+    <div class="pp-love">
+      <article>
+        <div class="pp-vis"><div class="pp-mock"><div class="t">Fee receipt <span class="tag">Paid · UPI</span></div><div class="r"><span>Aarav Kumar · 5-A</span><span>₹1,500</span></div><div class="r"><span>Receipt</span><span>RCPT/26-27/00042</span></div><div class="r"><span>Sent to parent</span><span class="ok">✓ WhatsApp</span></div></div></div>
+        <div class="txt"><h3>Fees without the chasing</h3><p>Parents pay by UPI. Receipts and reminders go out by themselves.</p></div>
+      </article>
+      <article>
+        <div class="pp-vis"><div class="pp-wa"><div class="h">School · WhatsApp</div><div class="b">Aarav is absent today, 2 Dec.<small>9:12 AM</small></div><div class="b">Fee of ₹1,500 is due by 10 Dec. Pay here: anekio.com/pay/…<small>10:00 AM</small></div></div></div>
+        <div class="txt"><h3>Parents always informed</h3><p>Absent alerts, fee reminders and notices reach parents on WhatsApp.</p></div>
+      </article>
+      <article>
+        <div class="pp-vis"><div class="pp-mock"><div class="t">Class 5-A · Today <span class="tag blue">Marked</span></div><div class="pp-dots"><i></i><i></i><i></i><i class="a"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="a"></i><i></i><i></i></div><div class="r"><span>Present 30 · Absent 2</span><span class="ok">✓ Parents told</span></div></div></div>
+        <div class="txt"><h3>Attendance in seconds</h3><p>Teachers mark on the phone. Staff check in by location or QR.</p></div>
+      </article>
+      <article>
+        <div class="pp-vis"><div class="pp-mock"><div class="t">Report card · Term 1 <span class="tag">Published</span></div><div class="r"><span>Mathematics</span><span>A1</span></div><div class="r"><span>Science</span><span>A2</span></div><div class="r"><span>English</span><span>A1</span></div></div></div>
+        <div class="txt"><h3>Report cards in one click</h3><p>Marks to printed report cards, ID cards and certificates, ready in minutes.</p></div>
+      </article>
+    </div>
+    <div class="pp-cta"><a class="btn primary" href="#join">Become a partner</a></div>
   </div>
 </section>
 
