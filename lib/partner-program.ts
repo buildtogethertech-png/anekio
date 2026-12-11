@@ -333,8 +333,8 @@ export async function partnerPageHtml(message = "", values: PartnerInput = {}) {
   <div class="wrap">
     <div>
       <span class="pp-pill"><i></i>Anekio Partner Program</span>
-      <h1>Bring schools to Anekio. <span class="pp-money">Earn ₹50,000+ a month.</span></h1>
-      <p class="pp-sub">Earn up to <b>40% of every school's first year</b>. Free to join.</p>
+      <h1>Help schools manage everything better. <span class="pp-money">Earn up to ₹50,000+ a month.</span></h1>
+      <p class="pp-sub">Introduce schools to Anekio: fees, attendance, exams and parents in one simple app. Earn up to <b>40% of every school's first year</b>. Free to join.</p>
       <div class="pp-badges"><span>${ICON.check}Zero investment</span><span>${ICON.check}Paid within 30 days</span></div>
     </div>
     <div class="pp-card" id="join">
@@ -418,8 +418,8 @@ export async function partnerPageHtml(message = "", values: PartnerInput = {}) {
 </script>`;
 
   return pageShell({
-    title: "Anekio Partner Program | Earn up to 40% bringing schools to digital",
-    description: "Join the Anekio Partner Program. Bring schools from paper to digital and earn 10%, 25% or 40% of each school's first-year payment. Free to join, paid within 30 days.",
+    title: "Anekio Partner Program | Help schools manage better and earn",
+    description: "Join the Anekio Partner Program. Help schools manage fees, attendance, exams and parents in one app, and earn 10%, 25% or 40% of each school's first-year payment. Free to join, paid within 30 days.",
     path: "/partners",
     body,
   });

@@ -33,7 +33,7 @@ describe.sequential("partner program", () => {
   it("shows the page with the slabs and the calculator", async () => {
     const res = await request(app).get("/partners");
     expect(res.status).toBe(200);
-    expect(res.text).toContain("Earn ₹50,000+ a month.");
+    expect(res.text).toContain("Help schools manage everything better.");
     expect(res.text).toMatch(/10%<small>[\s\S]*25%<small>[\s\S]*40%<small>/);
     expect(res.text).toContain('class="pp-calc"');
   });
