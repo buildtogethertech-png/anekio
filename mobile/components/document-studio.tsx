@@ -32,6 +32,8 @@ function attachedZoneForType(type: string) {
   if (type === "ADMIT_CARD") return "Exams · admit cards";
   if (type === "EXAM_DATE_SHEET") return "Exams · date sheets";
   if (type === "ADMISSION_CONFIRMATION") return "Admissions confirmations";
+  if (type === "TRANSFER_CERTIFICATE") return "Students · Move out";
+  if (type === "BONAFIDE") return "Students · Documents · Bonafide";
   if (type === "REPORT_CARD" || type === "GRADE_SHEET" || type === "CONSOLIDATED_REPORT" || type === "PROGRESS_REPORT") return "Examination downloads and Exams";
   return "this document’s zone";
 }

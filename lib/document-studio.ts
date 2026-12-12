@@ -189,6 +189,7 @@ export const LIBRARY_DOCUMENT_TYPE_IDS = [
   "EXAM_DATE_SHEET",
   "CONSOLIDATED_REPORT",
   "TRANSFER_CERTIFICATE",
+  "BONAFIDE",
   "SALARY_SLIP",
 ] as const;
 
@@ -345,6 +346,8 @@ export const DOCUMENT_ZONE_BY_TYPE: Record<string, string> = {
   ADMISSION_CONFIRMATION: "Admissions confirmations",
   EXAM_DATE_SHEET: "Exams · date sheets",
   SALARY_SLIP: "Staff payroll salary slips",
+  TRANSFER_CERTIFICATE: "Students · Move out",
+  BONAFIDE: "Students · Documents · Bonafide",
 };
 
 export function attachedZoneForDocumentType(type: string) {

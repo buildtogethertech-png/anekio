@@ -27,6 +27,7 @@ describe("document studio library", () => {
       "EXAM_DATE_SHEET",
       "CONSOLIDATED_REPORT",
       "TRANSFER_CERTIFICATE",
+      "BONAFIDE",
       "SALARY_SLIP",
     ]);
     expect(libraryDocumentTypes().map((row) => row.id)).toEqual([...LIBRARY_DOCUMENT_TYPE_IDS]);

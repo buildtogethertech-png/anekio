@@ -89,6 +89,8 @@ describe("exam documents vs fees documents", () => {
     else if (type === "EMPLOYEE_ID") expect(owner).toBe("staff");
     else if (type === "SALARY_SLIP") expect(owner).toBe("payroll");
     else if (type === "ADMISSION_CONFIRMATION") expect(owner).toBe("admissions");
+    // Issued by the office for one student (Move out, student Documents), not released from a module.
+    else if (type === "TRANSFER_CERTIFICATE" || type === "BONAFIDE") expect(owner).toBe("office");
     else expect(owner).toBe("exams");
   });
 
