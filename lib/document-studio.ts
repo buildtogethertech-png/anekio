@@ -2441,7 +2441,7 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
       const field = item.field || (item.type === "SIGNATURE" ? "school.signPath" : item.type === "STAMP" ? "school.stampPath" : item.type === "IMAGE" ? "school.logoPath" : "student.photo");
       const src = await assetSrc(atPath(data, field));
       const round = item.type === "PHOTO" ? "border-radius:8px;" : item.type === "IMAGE" ? "border-radius:10px;" : "";
-      if (!src && (admitDoc || tcDoc) && !isPreview && item.type === "PHOTO") {
+      if (!src && (admitDoc || tcDoc || docType === "BONAFIDE") && !isPreview && item.type === "PHOTO") {
         return `<div style="${base}border:1px dashed #94A3B8;display:flex;align-items:center;justify-content:center;text-align:center;font-size:8px;color:#64748B;padding:4px">Affix recent passport-size photograph</div>`;
       }
       if (!src && examDoc && item.type === "PHOTO") {
