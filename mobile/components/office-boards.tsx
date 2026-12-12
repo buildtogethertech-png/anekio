@@ -4,6 +4,7 @@ import { SetPasswordModal } from "./set-password-modal";
 import type { ViewStyle } from "react-native";
 import { DocViewer } from "./doc-viewer";
 import { MoveOutModal } from "./move-out";
+import { BonafideButton } from "./bonafide";
 import { openInAppDoc } from "../lib/in-app-doc";
 import type { ReactNode } from "react";
 import { AdmissionKitModal } from "./admission-kit-modal";
@@ -3410,6 +3411,14 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
           allowedTypes={["STUDENT_ID", "BONAFIDE", "STUDY_CERTIFICATE", "DOB_CERTIFICATE", "CHARACTER_CERTIFICATE", "ATTENDANCE_CERTIFICATE", "PROMOTION_CERTIFICATE", "TRANSFER_CERTIFICATE", "NO_DUES", "GATE_PASS", "LIBRARY_CARD", "TRANSPORT_CARD", "BUS_PASS", "CUSTOM_LETTER"]}
         />
       ) : null;
+    const bonafideButton = canUploadDocuments ? (
+      <BonafideButton
+        student={{ id: selected.id, name: selected.name }}
+        documentData={{ school: data?.school, student: selected }}
+        former={pastPeople.some((row) => row.id === selected.id)}
+        onIssued={reload}
+      />
+    ) : null;
     const documentsBody = (
       <View className="mt-5 gap-6">
         {admissionDocFields.length ? (
@@ -3439,7 +3448,10 @@ export function PeopleBoard({ studentOnly = false, title = "Students" }: { stude
         <View className="gap-2">
           <View className="flex-row items-center justify-between gap-3">
             <Text className="text-[13px] font-semibold text-ink-900">Issued by school</Text>
-            {studentDocs.length ? issueButton : null}
+            <View className="flex-row items-center gap-2">
+              {bonafideButton}
+              {studentDocs.length ? issueButton : null}
+            </View>
           </View>
           {studentDocs.length ? (
             <View className="overflow-hidden rounded-xl border border-ink-100 bg-white">

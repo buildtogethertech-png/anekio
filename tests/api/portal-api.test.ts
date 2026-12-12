@@ -1489,7 +1489,7 @@ describe("Express portal API", () => {
         data: { school: { name: "Fixture Academy" }, student: { name: "Anaya Student" } },
       });
     expect(issued.status).toBe(200);
-    expect(issued.body.documentNumber).toMatch(/^B-\d{4}-\d{6}$/);
+    expect(issued.body.documentNumber).toMatch(/^BF\/\d{4}-\d{2}\/\d{4}$/);
 
     const row = await prisma.issuedDocument.findUnique({ where: { id: issued.body.id } });
     expect(row?.renderedHtml).toContain("data:image/png;base64,");

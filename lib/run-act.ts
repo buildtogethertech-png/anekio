@@ -177,6 +177,7 @@ import {
 import {
   archiveDocumentTemplateCore,
   changeIssuedDocumentStatusCore,
+  bonafideHistoryCore,
   issueDocumentCore,
   issueDocumentBatchCore,
   reissueDocumentCore,
@@ -360,6 +361,8 @@ export async function runAct(
       break;
     case "issueDocument":
       return { ok: true, ...(await issueDocumentCore(user, body)) };
+    case "bonafideHistory":
+      return { ok: true, ...(await bonafideHistoryCore(user, body)) };
     case "uploadStudentDocument":
       return { ok: true, ...(await uploadStudentDocumentCore(user, body)) };
     case "issueDocumentBatch":
