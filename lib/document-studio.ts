@@ -33,7 +33,7 @@ import { readUploadDataUrl, resolveUploadPath } from "./uploads";
 import { admissionCustomValues, admissionFormFields, documentsReceivedLine, type AdmissionFormField } from "./admission-form";
 import { configuredAdmissionFormJson } from "./admission-form-config";
 import { FIELD_VALUES_INCLUDE, studentAnswersFrom } from "./custom-fields";
-import { BONAFIDE_PURPOSES, bonafideData, bonafideSessionLabel, sampleBonafide } from "./bonafide";
+import { BONAFIDE_PURPOSES, bonafideData, bonafideSessionLabel, bonafideWording, sampleBonafide } from "./bonafide";
 
 const DEFAULT_DOCUMENT_SCHOOL_ID = "school";
 const DESIGNER_QR_PREVIEW_URL = "https://verify.anekio.example/preview";
@@ -913,11 +913,11 @@ function bonafideCertificateLayout(): DocumentLayout {
       e("place", "FIELD", 19, 85.1, 30, 2.2, { field: "bonafide.place", label: "Place (school city)", fontSize: 11.5, fontWeight: "bold", color: navy }),
       e("date2-l", "TEXT", 12, 87.8, 7, 2, { value: "Date:", fontSize: 11, fontWeight: "bold", color: muted }),
       e("date2", "FIELD", 19, 87.7, 30, 2.2, { field: "document.issueDate", label: "Issue date", fontSize: 11.5, fontWeight: "bold", color: navy }),
-      e("stamp", "STAMP", 55, 83.2, 12, 8.6, { field: "school.stampPath", label: "School stamp" }),
-      e("signature", "SIGNATURE", 65, 83.7, 23, 5.4, { field: "school.signPath", label: "Principal signature" }),
-      e("signature-line", "LINE", 65, 89.3, 23, 0.3, { color: "#94A3B8" }),
-      e("principal-name", "FIELD", 63, 89.7, 27, 1.9, { field: "bonafide.principalName", label: "Principal's name", fontSize: 10.5, fontWeight: "bold", align: "center", color: navy }),
-      e("signature-label", "TEXT", 63, 91.6, 27, 1.7, { value: "Principal", fontSize: 10, align: "center", color: muted }),
+      e("stamp", "STAMP", 50, 82.6, 11, 7.8, { field: "school.stampPath", label: "School stamp" }),
+      e("signature", "SIGNATURE", 65, 83.6, 22, 5.4, { field: "school.signPath", label: "Principal signature" }),
+      e("signature-line", "LINE", 65, 89.3, 22, 0.3, { color: "#94A3B8" }),
+      e("principal-name", "FIELD", 65, 89.7, 22, 1.9, { field: "bonafide.principalName", label: "Principal's name", fontSize: 10.5, fontWeight: "bold", align: "center", color: navy }),
+      e("signature-label", "TEXT", 65, 91.6, 22, 1.7, { value: "Principal", fontSize: 10, align: "center", color: muted }),
       e("verify", "VERIFY_QR", 12, 90.4, 6.4, 4.5, { label: "Verification QR", locked: true }),
       e("verify-l", "TEXT", 19, 91.8, 22, 1.6, { value: "Scan to verify this certificate", fontSize: 8.5, color: muted }),
       e("footer", "TEXT", 10, 94.9, 80, 1.2, { value: "Computer-generated certificate. Verify authenticity by scanning the QR code.", fontSize: 7.5, align: "center", color: "#94A3B8" }),
@@ -2458,6 +2458,11 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
         .map((item) => item.id.replace(/-v$/, ""))
     );
     if (empty.size) layout = { elements: layout.elements.filter((item) => !empty.has(item.id.replace(/-(l|v|line)$/, ""))) };
+    // No principal's name set: "Principal" goes straight under the signature line.
+    const nameRow = layout.elements.find((item) => item.id === "principal-name");
+    if (nameRow && !String(atPath(data, nameRow.field || "") ?? "").trim()) {
+      layout = { elements: layout.elements.filter((item) => item.id !== "principal-name").map((item) => (item.id === "signature-label" ? { ...item, y: nameRow.y } : item)) };
+    }
   }
   const pages = feeDoc ? paginateReceiptLines(layout, data, pageHeight) : [layout.elements];
   const pageContents = await Promise.all(pages.map(async (pageElements) => (await Promise.all(pageElements.map(async (item) => {
@@ -2841,7 +2846,18 @@ export async function previewDocumentTemplateCore(user: AccessUser, input: Recor
     const config = schoolFromConfig(await prisma.schoolConfig.findUnique({ where: { id: "school" } }));
     const sample = sampleBonafide({ name: String(atPath(data, "school.name") || config.name || ""), city: config.city || "", signatory: config.signatory || "" });
     const studentIn = (data.student && typeof data.student === "object" ? data.student : {}) as Record<string, unknown>;
-    data = { ...data, student: { ...sample.student, ...studentIn }, bonafide: sample.bonafide };
+    const student = { ...sample.student, ...studentIn } as Record<string, unknown>;
+    const wording = bonafideWording({
+      name: String(student.name || ""),
+      gender: String(student.gender || "Boy"),
+      parent: String(student.parent || ""),
+      schoolName: String(atPath(data, "school.name") || config.name || ""),
+      classLabel: String(student.classLabel || ""),
+      session: sample.bonafide.session,
+      conduct: sample.bonafide.conduct,
+      purpose: sample.bonafide.purpose,
+    });
+    data = { ...data, student, bonafide: { ...sample.bonafide, ...wording } };
   }
   const documentIn = (data.document && typeof data.document === "object" ? data.document : {}) as Record<string, unknown>;
   data.document = {
