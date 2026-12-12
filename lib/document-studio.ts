@@ -258,6 +258,10 @@ export const DOCUMENT_FIELDS = [
   { group: "Transfer", id: "tc.leavingDate", label: "Date of leaving" },
   { group: "Transfer", id: "tc.reason", label: "Reason for leaving" },
   { group: "Bonafide", id: "bonafide.statement", label: "Bonafide wording" },
+  { group: "Bonafide", id: "bonafide.closing", label: "Conduct and purpose lines" },
+  { group: "Bonafide", id: "bonafide.dob", label: "Date of birth (figures and words)" },
+  { group: "Bonafide", id: "bonafide.place", label: "Place (school city)" },
+  { group: "Bonafide", id: "bonafide.principalName", label: "Principal's name" },
   { group: "Bonafide", id: "bonafide.salutation", label: "To / To whom it may concern" },
   { group: "Bonafide", id: "bonafide.purpose", label: "Purpose" },
   { group: "Bonafide", id: "bonafide.conduct", label: "Conduct" },
@@ -861,34 +865,62 @@ function bonafideCertificateLayout(): DocumentLayout {
   const e = element;
   const navy = "#1E2A44";
   const gold = "#B8954A";
-  const muted = "#6B778C";
+  const muted = "#5B6577";
+  const rows: [string, string, string][] = [
+    ["Name of the student", "student.name", "Student name"],
+    ["Parent / guardian's name", "student.parent", "Parent name"],
+    ["Date of birth", "bonafide.dob", "Date of birth (figures and words)"],
+    ["Class and section", "student.classLabel", "Class and section"],
+    ["Admission number", "student.admissionNo", "Admission number"],
+    ["Academic session", "bonafide.session", "Academic session"],
+  ];
+  const top = 57.7;
+  const step = 2.85;
   return {
     elements: [
       e("page-bg", "SHAPE", 0, 0, 100, 100, { background: "#FFFFFF", locked: true }),
+      e("watermark", "IMAGE", 25, 36, 50, 36, { field: "school.logoPath", label: "Watermark (school logo)", locked: true }),
       e("frame-outer", "SHAPE", 3.5, 2.5, 93, 95, { borderColor: navy, locked: true }),
       e("frame-inner", "SHAPE", 5, 3.6, 90, 92.8, { borderColor: gold, locked: true }),
-      e("school-logo", "IMAGE", 44, 5.6, 12, 8, { field: "school.logoPath", label: "Logo", background: "#4A5D80", locked: true }),
-      e("school-name", "FIELD", 10, 14.4, 80, 3.4, { field: "school.name", label: "School name", fontSize: 22, fontWeight: "bold", align: "center", color: navy, locked: true }),
-      e("school-address", "FIELD", 10, 18, 80, 1.6, { field: "school.address", label: "School address", fontSize: 9, align: "center", color: muted }),
-      e("school-contact", "FIELD", 10, 19.7, 80, 1.6, { field: "school.contact", label: "School contact", fontSize: 9, align: "center", color: muted }),
-      e("school-affiliation", "FIELD", 10, 21.4, 80, 1.6, { field: "school.affiliation", label: "Affiliation", fontSize: 9, fontWeight: "bold", align: "center", color: muted }),
-      e("rule-left", "LINE", 12, 26.4, 22, 0.3, { color: gold }),
-      e("title", "TEXT", 30, 25, 40, 3, { value: "BONAFIDE CERTIFICATE", fontSize: 17, fontWeight: "bold", align: "center", color: navy }),
-      e("rule-right", "LINE", 66, 26.4, 22, 0.3, { color: gold }),
-      e("no-l", "TEXT", 12, 30.6, 10, 1.6, { value: "Ref. No.", fontSize: 9, fontWeight: "bold", color: muted }),
-      e("document-number", "FIELD", 20, 30.5, 30, 1.8, { field: "document.number", label: "Document number", fontSize: 10, fontWeight: "bold", color: navy }),
-      e("date-l", "TEXT", 60, 30.6, 14, 1.6, { value: "Date", fontSize: 9, fontWeight: "bold", align: "right", color: muted }),
-      e("date", "FIELD", 74.5, 30.5, 14, 1.8, { field: "document.issueDate", label: "Issue date", fontSize: 10, fontWeight: "bold", align: "right", color: navy }),
-      e("salutation", "FIELD", 12, 36, 60, 6, { field: "bonafide.salutation", label: "To / To whom it may concern", fontSize: 11, fontWeight: "bold", color: navy }),
-      e("photo", "PHOTO", 76.5, 35.2, 12, 14.5, { field: "student.photo", label: "Photo", borderColor: "#CBD5E1" }),
-      e("statement", "FIELD", 12, 52, 76, 24, { field: "bonafide.statement", label: "Certificate wording", fontSize: 12.5, color: "#1F2937" }),
-      e("verify", "VERIFY_QR", 12, 82, 9, 6.5, { label: "Verification QR", locked: true }),
-      e("verify-l", "TEXT", 10.5, 88.8, 12, 1.4, { value: "Scan to verify", fontSize: 7, align: "center", color: muted }),
-      e("stamp", "STAMP", 42, 81.5, 13, 9, { field: "school.stampPath", label: "School stamp" }),
-      e("signature", "SIGNATURE", 66, 81.8, 22, 6, { field: "school.signPath", label: "Principal signature" }),
-      e("signature-line", "LINE", 66, 88.2, 22, 0.3, { color: "#94A3B8" }),
-      e("signature-label", "TEXT", 66, 88.7, 22, 1.6, { value: "Principal", fontSize: 9, fontWeight: "bold", align: "center", color: navy }),
-      e("footer", "TEXT", 10, 93.6, 80, 1.4, { value: "This certificate is computer generated and can be verified by scanning the QR code.", fontSize: 7, align: "center", color: "#94A3B8" }),
+      e("school-logo", "IMAGE", 43, 5.2, 14, 8.6, { field: "school.logoPath", label: "Logo", background: "#4A5D80", locked: true }),
+      e("school-name", "FIELD", 10, 14.4, 80, 3.4, { field: "school.name", label: "School name", fontSize: 23, fontWeight: "bold", align: "center", color: navy, locked: true }),
+      e("school-address", "FIELD", 10, 18, 80, 1.6, { field: "school.address", label: "School address", fontSize: 9.5, align: "center", color: muted }),
+      e("school-contact", "FIELD", 10, 19.7, 80, 1.6, { field: "school.contact", label: "School contact", fontSize: 9.5, align: "center", color: muted }),
+      e("school-affiliation", "FIELD", 10, 21.4, 80, 1.6, { field: "school.affiliation", label: "Affiliation", fontSize: 9.5, fontWeight: "bold", align: "center", color: muted }),
+      e("letterhead-rule", "LINE", 9, 23.7, 82, 0.35, { color: navy }),
+      e("rule-left", "LINE", 12, 27, 19, 0.3, { color: gold }),
+      e("title", "TEXT", 28, 25.6, 44, 3, { value: "BONAFIDE CERTIFICATE", fontSize: 17, fontWeight: "bold", align: "center", color: navy }),
+      e("rule-right", "LINE", 69, 27, 19, 0.3, { color: gold }),
+      e("no-l", "TEXT", 12, 30.6, 8, 1.8, { value: "Ref. No.", fontSize: 10, fontWeight: "bold", color: muted }),
+      e("document-number", "FIELD", 19.5, 30.5, 30, 2, { field: "document.number", label: "Document number", fontSize: 11, fontWeight: "bold", color: navy }),
+      e("date-l", "TEXT", 58, 30.6, 15, 1.8, { value: "Date", fontSize: 10, fontWeight: "bold", align: "right", color: muted }),
+      e("date", "FIELD", 73.5, 30.5, 15, 2, { field: "document.issueDate", label: "Issue date", fontSize: 11, fontWeight: "bold", align: "right", color: navy }),
+      e("salutation", "FIELD", 12, 35.5, 56, 4, { field: "bonafide.salutation", label: "To / To whom it may concern", fontSize: 12, fontWeight: "bold", color: navy }),
+      e("subject", "TEXT", 12, 41, 56, 2.4, { value: "Subject: Bonafide certificate", fontSize: 12, fontWeight: "bold", color: navy }),
+      e("photo", "PHOTO", 72, 34, 16.5, 15.2, { field: "student.photo", label: "Photo (3.5 × 4.5 cm)", borderColor: "#CBD5E1" }),
+      e("statement", "FIELD", 12, 49.6, 76, 7.4, { field: "bonafide.statement", label: "Certificate wording", fontSize: 12.5, color: "#1F2937" }),
+      e("details-box", "SHAPE", 12, 56.8, 76, 17.6, { background: "#FBFAF6", borderColor: "#E4DCC8", locked: true }),
+      ...rows.flatMap(([label, field, name], i) => {
+        const y = top + i * step;
+        return [
+          e(`row-${i}-l`, "TEXT", 14.5, y, 24, 2.1, { value: label, fontSize: 10.5, color: muted }),
+          e(`row-${i}-v`, "FIELD", 39, y - 0.1, 47, 2.3, { field, label: name, fontSize: 11.5, fontWeight: "bold", color: navy }),
+          ...(i < rows.length - 1 ? [e(`row-${i}-line`, "LINE", 14.5, y + 2.45, 71, 0.15, { color: "#ECE6D6" })] : []),
+        ];
+      }),
+      e("closing", "FIELD", 12, 75.6, 76, 6.2, { field: "bonafide.closing", label: "Conduct and purpose", fontSize: 12.5, color: "#1F2937" }),
+      e("place-l", "TEXT", 12, 85.2, 7, 2, { value: "Place:", fontSize: 11, fontWeight: "bold", color: muted }),
+      e("place", "FIELD", 19, 85.1, 30, 2.2, { field: "bonafide.place", label: "Place (school city)", fontSize: 11.5, fontWeight: "bold", color: navy }),
+      e("date2-l", "TEXT", 12, 87.8, 7, 2, { value: "Date:", fontSize: 11, fontWeight: "bold", color: muted }),
+      e("date2", "FIELD", 19, 87.7, 30, 2.2, { field: "document.issueDate", label: "Issue date", fontSize: 11.5, fontWeight: "bold", color: navy }),
+      e("stamp", "STAMP", 55, 83.2, 12, 8.6, { field: "school.stampPath", label: "School stamp" }),
+      e("signature", "SIGNATURE", 65, 83.7, 23, 5.4, { field: "school.signPath", label: "Principal signature" }),
+      e("signature-line", "LINE", 65, 89.3, 23, 0.3, { color: "#94A3B8" }),
+      e("principal-name", "FIELD", 63, 89.7, 27, 1.9, { field: "bonafide.principalName", label: "Principal's name", fontSize: 10.5, fontWeight: "bold", align: "center", color: navy }),
+      e("signature-label", "TEXT", 63, 91.6, 27, 1.7, { value: "Principal", fontSize: 10, align: "center", color: muted }),
+      e("verify", "VERIFY_QR", 12, 90.4, 6.4, 4.5, { label: "Verification QR", locked: true }),
+      e("verify-l", "TEXT", 19, 91.8, 22, 1.6, { value: "Scan to verify this certificate", fontSize: 8.5, color: muted }),
+      e("footer", "TEXT", 10, 94.9, 80, 1.2, { value: "Computer-generated certificate. Verify authenticity by scanning the QR code.", fontSize: 7.5, align: "center", color: "#94A3B8" }),
     ],
   };
 }
@@ -2383,7 +2415,8 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
       data = { ...data, document: { ...((data.document as Record<string, unknown>) || {}), issueDate: pretty } };
     }
   }
-  const designedDoc = feeDoc || admitDoc || examDoc || tcDoc || admissionDoc;
+  const bonafideDoc = docType === "BONAFIDE";
+  const designedDoc = feeDoc || admitDoc || examDoc || tcDoc || admissionDoc || bonafideDoc;
   const docLabel = examDoc || isReportCardType(docType) ? "exam result" : docType === "PAYMENT_RECEIPT" || docType === "CONSOLIDATED_RECEIPT" ? "payment receipt" : docType === "FEE_INVOICE" ? "fee invoice" : tcDoc ? "transfer certificate" : "document";
   const studentName = String(atPath(data, "student.name") || "");
   const schoolName = String(atPath(data, "school.name") || "");
@@ -2417,6 +2450,15 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     };
   }
   if (admitDoc) data = admitCardData(data);
+  if (bonafideDoc) {
+    // Details box: drop a row whose value is missing (no parent, no date of birth) rather than print a blank.
+    const empty = new Set(
+      layout.elements
+        .filter((item) => /^row-\d+-v$/.test(item.id) && item.type === "FIELD" && !String(atPath(data, item.field || "") ?? "").trim())
+        .map((item) => item.id.replace(/-v$/, ""))
+    );
+    if (empty.size) layout = { elements: layout.elements.filter((item) => !empty.has(item.id.replace(/-(l|v|line)$/, ""))) };
+  }
   const pages = feeDoc ? paginateReceiptLines(layout, data, pageHeight) : [layout.elements];
   const pageContents = await Promise.all(pages.map(async (pageElements) => (await Promise.all(pageElements.map(async (item) => {
     const maxFont = Math.max(7, Math.round((item.height / 100) * pageHeight * 3.2));
@@ -2443,6 +2485,8 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     if (item.type === "SIGNATURE" || item.type === "STAMP" || item.type === "PHOTO" || item.type === "IMAGE") {
       const field = item.field || (item.type === "SIGNATURE" ? "school.signPath" : item.type === "STAMP" ? "school.stampPath" : item.type === "IMAGE" ? "school.logoPath" : "student.photo");
       const src = await assetSrc(atPath(data, field));
+      // Faint logo behind the letter: official look, harder to fake. Nothing when the school has no logo.
+      if (item.id === "watermark") return src ? `<img alt="" src="${escapeHtml(src)}" style="${base}object-fit:contain;opacity:.06;filter:grayscale(1)">` : "";
       const round = item.type === "PHOTO" ? "border-radius:8px;" : item.type === "IMAGE" ? "border-radius:10px;" : "";
       if (!src && (admitDoc || tcDoc || docType === "BONAFIDE") && !isPreview && item.type === "PHOTO") {
         return `<div style="${base}border:1px dashed #94A3B8;display:flex;align-items:center;justify-content:center;text-align:center;font-size:8px;color:#64748B;padding:4px">Affix recent passport-size photograph</div>`;
@@ -2519,11 +2563,12 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     const wrap = item.height >= 4 ? "pre-wrap" : "nowrap";
     const fill = background ? `${printFillStyle(background)}overflow:hidden;` : "";
     // Paragraph fields (bonafide wording) read better with letter spacing between lines, from the top.
-    const paragraph = item.field === "bonafide.statement";
-    return `<div style="${base}display:flex;align-items:${paragraph ? "flex-start" : "center"};justify-content:${justify};padding:0 2px;line-height:${paragraph ? 1.75 : 1.15};${paragraph ? "text-align:justify;" : ""}white-space:${wrap};${fill}${item.borderColor ? `border:1px solid ${item.borderColor};` : ""}color:${color}">${background ? printFillLayer(background) : ""}<span style="position:relative;z-index:1">${escapeHtml(display)}</span></div>`;
+    const paragraph = item.field === "bonafide.statement" || item.field === "bonafide.closing";
+    const spaced = bonafideDoc && item.id === "title" ? "letter-spacing:.16em;" : "";
+    return `<div style="${base}${spaced}display:flex;align-items:${paragraph ? "flex-start" : "center"};justify-content:${justify};padding:0 2px;line-height:${paragraph ? 1.75 : 1.15};${paragraph ? "text-align:justify;" : ""}white-space:${wrap};${fill}${item.borderColor ? `border:1px solid ${item.borderColor};` : ""}color:${color}">${background ? printFillLayer(background) : ""}<span style="position:relative;z-index:1">${paragraph ? escapeHtml(display).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : escapeHtml(display)}</span></div>`;
   }))).join("")));
   const previewScale = pageSize === "CR80" ? 3.2 : 1;
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(atPath(data, "document.number"))}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet"><style>@page{size:${pageWidth}mm ${pageHeight}mm;margin:0}html,body,.page,table,th,td,div,span,svg{${PRINT_COLOR_CSS}}body{margin:0;background:#e8edf2;font-family:Inter,system-ui,"Segoe UI",sans-serif;color:#0f172a}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:#eef2f7}.page-wrap{display:flex;flex-direction:column;align-items:center;padding:24px}.page{position:relative;flex-shrink:0;width:${pageWidth}mm;height:${pageHeight}mm;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;transform:scale(${previewScale});transform-origin:top center;margin-bottom:${pageSize === "CR80" ? "260px" : "24px"}}table{width:100%;height:auto;border-collapse:collapse;font-size:inherit}th{color:#fff;padding:6px 8px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border:none;text-align:left}td{padding:5px 8px;border-bottom:1px solid #E2E8F0;color:#0f172a;font-weight:600;vertical-align:middle}td.num,th.num{text-align:center}td.amt,th.amt{text-align:right;font-variant-numeric:tabular-nums}.admit-table table{border:1px solid #E2E8F0}.admit-table th{padding:5px 8px;font-size:7px}.admit-table td{padding:6px 8px;border-right:1px solid #EEF2F7}.admit-table td:last-child{width:22%}.admit-table th:first-child,.admit-table td:first-child{width:24%;white-space:nowrap}.admit-table.tight td{padding:3px 8px;font-size:8px}.framed-table{display:flex;flex-direction:column;justify-content:space-between;height:100%;box-sizing:border-box;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden}.framed-table th{padding:7px 10px}.framed-table td{padding:6px 10px}.table-total{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-top:1px solid #CBD5E1;font-size:11px;color:#0F172A;font-weight:700;font-variant-numeric:tabular-nums}.table-total b{font-size:12px}.framed-table.pay-box{justify-content:flex-start}.pay-box td{padding:4px 10px;font-weight:500;color:#334155}.pay-box tr:last-child td{border-bottom:none}.bars-table{height:100%;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;box-sizing:border-box}.bars-table table{height:auto}.bars-table th{height:8mm;padding:0 12px;font-size:8px}.bars-table td{padding:0 12px;border-bottom:1px solid #EEF2F7;font-size:12px}.bars-table tr:last-child td{border-bottom:none}.bars-table td.sub{font-weight:700;color:#0F1E3D;width:28%}.bars-table td.mk,.bars-table th.mk{width:15%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bars-table td.mk b{font-size:14px;color:#0F1E3D}.bars-table td.mk .of{color:#94A3B8;font-weight:600}.bars-table td.bar,.bars-table th.bar{width:46%;padding-left:20px}.bars-table .barline{display:flex;align-items:center;gap:10px}.bars-table .track{position:relative;flex:1;height:8px;border-radius:99px;overflow:hidden}.bars-table .pc{width:40px;text-align:right;color:#475569;font-variant-numeric:tabular-nums;font-size:10px;font-weight:700}.bars-table .fill{position:relative;height:100%;border-radius:99px;overflow:hidden;z-index:1}.bars-table td.gr,.bars-table th.gr{width:11%;text-align:center}.bars-table .chip{position:relative;display:inline-block;min-width:26px;padding:2px 8px;border-radius:99px;overflow:hidden;font-weight:800;font-size:10px}.empty-table{border:1px dashed #E2E8F0;border-radius:8px;padding:8px;color:#64748b;font-size:8px}.toolbar button{font:600 14px Inter,system-ui,sans-serif;padding:10px 20px;border:0;border-radius:999px;background:#1E2A44;color:#fff;cursor:pointer;box-shadow:0 1px 3px #0f172a33}.toolbar{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.toolbar .wa{display:inline-flex;align-items:center;gap:6px;font:600 14px Inter,system-ui,sans-serif;padding:10px 18px;border-radius:999px;background:#16A34A;color:#fff;text-decoration:none;box-shadow:0 1px 3px #0f172a33}.toolbar .wa[hidden]{display:none}@media print{html,body,.page,*{${PRINT_COLOR_CSS_IMPORTANT}}body{background:white}.toolbar{display:none}.page-wrap{display:block !important;padding:0 !important;height:auto !important;overflow:visible !important}.page{margin:0 !important;box-shadow:none;transform:none !important;break-after:page}.page:last-child{break-after:auto}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download PDF</button><a id="wa-share" class="wa" target="_blank" rel="noopener" hidden data-text="${escapeHtml(shareLine)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3Z"/></svg>WhatsApp</a></div><div class="page-wrap">${pageContents.map((content) => `<main class="page">${content}</main>`).join("")}</div>${pageSize === "CR80" ? "" : PHONE_FIT_SCRIPT}${WHATSAPP_SHARE_SCRIPT}</body></html>`;
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(atPath(data, "document.number"))}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">${bonafideDoc ? `<link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;600;700&display=swap" rel="stylesheet">` : ""}<style>${bonafideDoc ? `.page{font-family:"Noto Serif",Georgia,"Times New Roman",serif}` : ""}@page{size:${pageWidth}mm ${pageHeight}mm;margin:0}html,body,.page,table,th,td,div,span,svg{${PRINT_COLOR_CSS}}body{margin:0;background:#e8edf2;font-family:Inter,system-ui,"Segoe UI",sans-serif;color:#0f172a}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:#eef2f7}.page-wrap{display:flex;flex-direction:column;align-items:center;padding:24px}.page{position:relative;flex-shrink:0;width:${pageWidth}mm;height:${pageHeight}mm;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;transform:scale(${previewScale});transform-origin:top center;margin-bottom:${pageSize === "CR80" ? "260px" : "24px"}}table{width:100%;height:auto;border-collapse:collapse;font-size:inherit}th{color:#fff;padding:6px 8px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border:none;text-align:left}td{padding:5px 8px;border-bottom:1px solid #E2E8F0;color:#0f172a;font-weight:600;vertical-align:middle}td.num,th.num{text-align:center}td.amt,th.amt{text-align:right;font-variant-numeric:tabular-nums}.admit-table table{border:1px solid #E2E8F0}.admit-table th{padding:5px 8px;font-size:7px}.admit-table td{padding:6px 8px;border-right:1px solid #EEF2F7}.admit-table td:last-child{width:22%}.admit-table th:first-child,.admit-table td:first-child{width:24%;white-space:nowrap}.admit-table.tight td{padding:3px 8px;font-size:8px}.framed-table{display:flex;flex-direction:column;justify-content:space-between;height:100%;box-sizing:border-box;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden}.framed-table th{padding:7px 10px}.framed-table td{padding:6px 10px}.table-total{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-top:1px solid #CBD5E1;font-size:11px;color:#0F172A;font-weight:700;font-variant-numeric:tabular-nums}.table-total b{font-size:12px}.framed-table.pay-box{justify-content:flex-start}.pay-box td{padding:4px 10px;font-weight:500;color:#334155}.pay-box tr:last-child td{border-bottom:none}.bars-table{height:100%;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;box-sizing:border-box}.bars-table table{height:auto}.bars-table th{height:8mm;padding:0 12px;font-size:8px}.bars-table td{padding:0 12px;border-bottom:1px solid #EEF2F7;font-size:12px}.bars-table tr:last-child td{border-bottom:none}.bars-table td.sub{font-weight:700;color:#0F1E3D;width:28%}.bars-table td.mk,.bars-table th.mk{width:15%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bars-table td.mk b{font-size:14px;color:#0F1E3D}.bars-table td.mk .of{color:#94A3B8;font-weight:600}.bars-table td.bar,.bars-table th.bar{width:46%;padding-left:20px}.bars-table .barline{display:flex;align-items:center;gap:10px}.bars-table .track{position:relative;flex:1;height:8px;border-radius:99px;overflow:hidden}.bars-table .pc{width:40px;text-align:right;color:#475569;font-variant-numeric:tabular-nums;font-size:10px;font-weight:700}.bars-table .fill{position:relative;height:100%;border-radius:99px;overflow:hidden;z-index:1}.bars-table td.gr,.bars-table th.gr{width:11%;text-align:center}.bars-table .chip{position:relative;display:inline-block;min-width:26px;padding:2px 8px;border-radius:99px;overflow:hidden;font-weight:800;font-size:10px}.empty-table{border:1px dashed #E2E8F0;border-radius:8px;padding:8px;color:#64748b;font-size:8px}.toolbar button{font:600 14px Inter,system-ui,sans-serif;padding:10px 20px;border:0;border-radius:999px;background:#1E2A44;color:#fff;cursor:pointer;box-shadow:0 1px 3px #0f172a33}.toolbar{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.toolbar .wa{display:inline-flex;align-items:center;gap:6px;font:600 14px Inter,system-ui,sans-serif;padding:10px 18px;border-radius:999px;background:#16A34A;color:#fff;text-decoration:none;box-shadow:0 1px 3px #0f172a33}.toolbar .wa[hidden]{display:none}@media print{html,body,.page,*{${PRINT_COLOR_CSS_IMPORTANT}}body{background:white}.toolbar{display:none}.page-wrap{display:block !important;padding:0 !important;height:auto !important;overflow:visible !important}.page{margin:0 !important;box-shadow:none;transform:none !important;break-after:page}.page:last-child{break-after:auto}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download PDF</button><a id="wa-share" class="wa" target="_blank" rel="noopener" hidden data-text="${escapeHtml(shareLine)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3Z"/></svg>WhatsApp</a></div><div class="page-wrap">${pageContents.map((content) => `<main class="page">${content}</main>`).join("")}</div>${pageSize === "CR80" ? "" : PHONE_FIT_SCRIPT}${WHATSAPP_SHARE_SCRIPT}</body></html>`;
 }
 
 function schoolContactLine(school: Record<string, unknown>) {
@@ -2793,7 +2838,10 @@ export async function previewDocumentTemplateCore(user: AccessUser, input: Recor
     ]) } };
   }
   if (type === "BONAFIDE" && !atPath(data, "bonafide.statement")) {
-    data = { ...data, ...sampleBonafide(String(atPath(data, "school.name") || "")) };
+    const config = schoolFromConfig(await prisma.schoolConfig.findUnique({ where: { id: "school" } }));
+    const sample = sampleBonafide({ name: String(atPath(data, "school.name") || config.name || ""), city: config.city || "", signatory: config.signatory || "" });
+    const studentIn = (data.student && typeof data.student === "object" ? data.student : {}) as Record<string, unknown>;
+    data = { ...data, student: { ...sample.student, ...studentIn }, bonafide: sample.bonafide };
   }
   const documentIn = (data.document && typeof data.document === "object" ? data.document : {}) as Record<string, unknown>;
   data.document = {
@@ -2857,11 +2905,23 @@ async function withBonafideData(studentId: string, raw: unknown) {
   const key = keys.includes(String(sent.purpose)) ? String(sent.purpose) : keys.includes(String(sent.purposeKey)) ? String(sent.purposeKey) : "OTHER";
   const purposeText = String(sent.purposeText || (key === "OTHER" && !keys.includes(String(sent.purpose)) ? sent.purpose || "" : ""));
   const schoolIn = (data.school && typeof data.school === "object" ? data.school : {}) as Record<string, unknown>;
-  let schoolName = String(schoolIn.name || "");
-  if (!schoolName) schoolName = schoolFromConfig(await prisma.schoolConfig.findUnique({ where: { id: "school" } })).name || "";
-  const built = await bonafideData(studentId, { purpose: key, purposeText, conduct: sent.conduct === undefined ? undefined : String(sent.conduct), addressedTo: String(sent.addressedTo || "") }, schoolName);
+  const config = schoolFromConfig(await prisma.schoolConfig.findUnique({ where: { id: "school" } }));
+  const school = { name: String(schoolIn.name || config.name || ""), city: config.city || "", signatory: config.signatory || "" };
+  const built = await bonafideData(studentId, { purpose: key, purposeText, conduct: sent.conduct === undefined ? undefined : String(sent.conduct), addressedTo: String(sent.addressedTo || "") }, school);
   const studentIn = (data.student && typeof data.student === "object" ? data.student : {}) as Record<string, unknown>;
-  return { ...data, student: { ...studentIn, ...built.studentPatch }, bonafide: built.bonafide };
+  // Letterhead from school settings when the app did not send it (logo, address, signature, stamp).
+  const letterhead = {
+    name: config.name,
+    address: [config.address, config.city, config.state, config.pincode].filter(Boolean).join(", "),
+    phone: config.phone,
+    email: config.email,
+    affiliation: config.affiliation,
+    logoPath: config.logoPath,
+    signPath: config.signPath,
+    stampPath: config.stampPath,
+  };
+  const filled = Object.fromEntries(Object.entries(letterhead).filter(([key, value]) => value && !schoolIn[key]));
+  return { ...data, school: { ...schoolIn, ...filled }, student: { ...studentIn, ...built.studentPatch }, bonafide: built.bonafide };
 }
 
 /** Earlier bonafides for one student, newest first, so the office can reprint instead of issuing again. */

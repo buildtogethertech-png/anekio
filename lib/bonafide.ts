@@ -30,9 +30,36 @@ export function bonafidePurposePhrase(input: BonafideInput) {
   return String(input.purposeText || "").trim().replace(/\.+$/, "").slice(0, 120);
 }
 
-function prettyDate(date: Date | null | undefined) {
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+const ORDINAL_ONES = ["", "First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth", "Ninth", "Tenth", "Eleventh", "Twelfth", "Thirteenth", "Fourteenth", "Fifteenth", "Sixteenth", "Seventeenth", "Eighteenth", "Nineteenth"];
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function under100(n: number) {
+  return n < 20 ? ONES[n] : `${TENS[Math.floor(n / 10)]}${n % 10 ? ` ${ONES[n % 10]}` : ""}`;
+}
+
+function yearWords(year: number) {
+  const thousands = Math.floor(year / 1000);
+  const hundreds = Math.floor((year % 1000) / 100);
+  const rest = year % 100;
+  return [thousands ? `${ONES[thousands]} Thousand` : "", hundreds ? `${ONES[hundreds]} Hundred` : "", rest ? under100(rest) : ""].filter(Boolean).join(" ");
+}
+
+function dayWords(day: number) {
+  if (day < 20) return ORDINAL_ONES[day];
+  if (day % 10 === 0) return `${TENS[day / 10].slice(0, -1)}ieth`;
+  return `${TENS[Math.floor(day / 10)]} ${ORDINAL_ONES[day % 10]}`;
+}
+
+/** "12-03-2016 (Twelfth March Two Thousand Sixteen)": schools write the date of birth in figures and words. */
+export function dateOfBirthLine(date: Date | null | undefined) {
   if (!date) return "";
-  return date.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric", timeZone: "Asia/Kolkata" });
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-IN", { day: "numeric", month: "numeric", year: "numeric", timeZone: "Asia/Kolkata" }).formatToParts(date).map((p) => [p.type, Number(p.value)])
+  ) as { day: number; month: number; year: number };
+  const figures = `${String(parts.day).padStart(2, "0")}-${String(parts.month).padStart(2, "0")}-${parts.year}`;
+  return `${figures} (${dayWords(parts.day)} ${MONTHS[parts.month - 1]} ${yearWords(parts.year)})`;
 }
 
 /** "2026-27" for the current school session. */
@@ -43,33 +70,25 @@ export async function bonafideSessionLabel() {
   return `${start}-${String(end === start ? start + 1 : end).slice(2)}`;
 }
 
-/** The certificate wording, from the student's record. Pure so it can be tested. */
-export function bonafideStatement(row: {
-  name: string;
-  gender: string;
-  parent: string;
-  schoolName: string;
-  classLabel: string;
-  session: string;
-  admissionNo: string;
-  born: string;
-  conduct: string;
-  purpose: string;
-}) {
+/**
+ * The certificate wording, from the student's record. Pure so it can be tested.
+ * statement: the opening paragraph (key facts in **bold**); the details box follows it on the page.
+ * closing: conduct and purpose, after the details box.
+ */
+export function bonafideWording(row: { name: string; gender: string; parent: string; schoolName: string; classLabel: string; session: string; conduct: string; purpose: string }) {
   const p = pronouns(row.gender);
-  const parent = row.parent ? `, ${p.child} of ${row.parent},` : "";
-  const school = row.schoolName ? row.schoolName : "this school";
-  const facts = [`admission number ${row.admissionNo}`, row.born ? `date of birth ${row.born} as per school records` : ""].filter(Boolean).join(", and ");
-  const lines = [
-    `This is to certify that ${row.name}${parent} is a bonafide student of ${school}. ${p.subject} is studying in Class ${row.classLabel} in the academic session ${row.session}, with ${facts}.`,
-  ];
-  if (row.conduct) lines.push(`${p.possessive} conduct and character are ${row.conduct.toLowerCase()}.`);
-  if (row.purpose) lines.push(`This certificate is issued on request for the purpose of ${row.purpose}.`);
-  return lines.join("\n\n");
+  const parent = row.parent ? `, ${p.child} of **${row.parent}**,` : "";
+  const school = row.schoolName ? `**${row.schoolName}**` : "this school";
+  const statement = `This is to certify that **${row.name}**${parent} is a bonafide student of ${school}, studying in **Class ${row.classLabel}** during the academic session **${row.session}**. ${p.possessive} particulars as per the school admission register are given below.`;
+  const closing = [
+    row.conduct ? `${p.possessive} conduct and character are ${row.conduct.toLowerCase()}.` : "",
+    row.purpose ? `This certificate is issued on request for the purpose of ${row.purpose}.` : "",
+  ].filter(Boolean).join("\n\n");
+  return { statement, closing };
 }
 
 /** Server-side bonafide data for one current student. Throws for students who have left or not joined yet. */
-export async function bonafideData(studentId: string, input: BonafideInput, schoolName: string) {
+export async function bonafideData(studentId: string, input: BonafideInput, school: { name: string; city: string; signatory: string }) {
   const student = await prisma.student.findFirst({
     where: { id: studentId },
     select: {
@@ -92,10 +111,11 @@ export async function bonafideData(studentId: string, input: BonafideInput, scho
   const addressedTo = String(input.addressedTo || "").trim().slice(0, 200);
   const session = await bonafideSessionLabel();
   const classLabel = student.class.section ? `${student.class.name}-${student.class.section}` : student.class.name;
-  const born = prettyDate(student.dateOfBirth);
+  const dob = dateOfBirthLine(student.dateOfBirth);
   const parent = student.parent?.user.name || "";
+  const wording = bonafideWording({ name: student.name, gender: student.gender, parent, schoolName: school.name, classLabel, session, conduct, purpose });
   return {
-    studentPatch: { name: student.name, gender: student.gender, admissionNo: student.admissionNo, classLabel, parent, born },
+    studentPatch: { name: student.name, gender: student.gender, admissionNo: student.admissionNo, classLabel, parent },
     bonafide: {
       purposeKey: purpose ? (BONAFIDE_PURPOSES.some((row) => row.key === input.purpose) ? input.purpose : "OTHER") : "",
       purpose,
@@ -103,15 +123,20 @@ export async function bonafideData(studentId: string, input: BonafideInput, scho
       addressedTo,
       session,
       salutation: addressedTo ? `To,\n${addressedTo}` : "TO WHOM IT MAY CONCERN",
-      statement: bonafideStatement({ name: student.name, gender: student.gender, parent, schoolName, classLabel, session, admissionNo: student.admissionNo, born, conduct, purpose }),
+      dob,
+      place: school.city,
+      // "Principal" is the default signatory, not a name: print the name line only when the school set one.
+      principalName: /^principal$/i.test(school.signatory.trim()) ? "" : school.signatory.trim(),
+      ...wording,
     },
   };
 }
 
 /** Sample data for the template designer preview. */
-export function sampleBonafide(schoolName = "") {
-  const sample = { name: "Aarav Kumar", gender: "Boy", parent: "Rajesh Kumar", classLabel: "4-A", session: "2026-27", admissionNo: "1023", born: "12 March 2016", conduct: "Good", purpose: "opening a bank account" };
+export function sampleBonafide(school: { name: string; city: string; signatory: string }) {
+  const sample = { name: "Aarav Kumar", gender: "Boy", parent: "Rajesh Kumar", classLabel: "4-A", session: "2026-27", conduct: "Good", purpose: "opening a bank account" };
   return {
+    student: { name: sample.name, parent: sample.parent, classLabel: sample.classLabel, admissionNo: "1023" },
     bonafide: {
       purposeKey: "BANK",
       purpose: sample.purpose,
@@ -119,7 +144,10 @@ export function sampleBonafide(schoolName = "") {
       addressedTo: "",
       session: sample.session,
       salutation: "TO WHOM IT MAY CONCERN",
-      statement: bonafideStatement({ ...sample, schoolName }),
+      dob: dateOfBirthLine(new Date("2016-03-12T06:00:00Z")),
+      place: school.city,
+      principalName: /^principal$/i.test(school.signatory.trim()) ? "" : school.signatory.trim(),
+      ...bonafideWording({ ...sample, schoolName: school.name }),
     },
   };
 }

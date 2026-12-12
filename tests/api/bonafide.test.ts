@@ -15,7 +15,6 @@ async function act(op: string, body: Record<string, unknown> = {}) {
   return request(app).post("/api/v1/act").set({ Authorization: `Bearer ${officeToken}` }).send({ op, ...body });
 }
 
-const base = { name: "Riya Sharma", parent: "Anil Sharma", schoolName: "Green Valley School", classLabel: "4-A", session: "2026-27", admissionNo: "1023", born: "12 March 2016", conduct: "Good", purpose: "opening a bank account" };
 
 describe.sequential("issuing a bonafide", () => {
   const classId = "class-bf";
@@ -60,10 +59,11 @@ describe.sequential("issuing a bonafide", () => {
     expect(row.type).toBe("BONAFIDE");
     expect(row.renderedHtml).toContain("BONAFIDE CERTIFICATE");
     expect(row.renderedHtml).toContain("TO WHOM IT MAY CONCERN");
-    expect(row.renderedHtml).toContain("Kabir Rao, son of Pari Parent, is a bonafide student of Fixture Academy.");
-    expect(row.renderedHtml).toContain("Class 5-B");
-    expect(row.renderedHtml).toContain("admission number ADM-BF-7");
-    expect(row.renderedHtml).toContain("20 August 2015");
+    expect(row.renderedHtml).toContain("<b>Kabir Rao</b>, son of <b>Pari Parent</b>, is a bonafide student of <b>Fixture Academy</b>, studying in <b>Class 5-B</b>");
+    expect(row.renderedHtml).toContain("ADM-BF-7");
+    expect(row.renderedHtml).toContain("20-08-2015 (Twentieth August Two Thousand Fifteen)");
+    expect(row.renderedHtml).toContain("Noto Serif");
+    expect(row.renderedHtml).toContain("Subject: Bonafide certificate");
     expect(row.renderedHtml).toContain("for the purpose of opening a bank account.");
     expect(row.renderedHtml).not.toContain("Wrong Name");
   });
@@ -105,21 +105,32 @@ describe.sequential("issuing a bonafide", () => {
 
 describe("bonafide wording", () => {
   // Imported late: lib/bonafide loads Prisma, which must see the test database first.
-  const wording = async () => (await import("../../lib/bonafide")).bonafideStatement;
+  const lib = async () => await import("../../lib/bonafide");
+  const base = { name: "Riya Sharma", parent: "Anil Sharma", schoolName: "Green Valley School", classLabel: "4-A", session: "2026-27", conduct: "Good", purpose: "opening a bank account" };
 
-  it("uses son / daughter and he / she from the student's gender", async () => {
-    const bonafideStatement = await wording();
-    const girl = bonafideStatement({ ...base, gender: "Girl" });
-    expect(girl).toContain("Riya Sharma, daughter of Anil Sharma, is a bonafide student of Green Valley School.");
-    expect(girl).toContain("She is studying in Class 4-A in the academic session 2026-27, with admission number 1023, and date of birth 12 March 2016 as per school records.");
-    expect(girl).toContain("Her conduct and character are good.");
-    expect(girl).toContain("for the purpose of opening a bank account.");
-    expect(bonafideStatement({ ...base, gender: "Male" })).toContain("son of Anil Sharma");
+  it("uses son / daughter and his / her from the student's gender, with key facts in bold", async () => {
+    const { bonafideWording } = await lib();
+    const girl = bonafideWording({ ...base, gender: "Girl" });
+    expect(girl.statement).toBe(
+      "This is to certify that **Riya Sharma**, daughter of **Anil Sharma**, is a bonafide student of **Green Valley School**, studying in **Class 4-A** during the academic session **2026-27**. Her particulars as per the school admission register are given below."
+    );
+    expect(girl.closing).toBe("Her conduct and character are good.\n\nThis certificate is issued on request for the purpose of opening a bank account.");
+    expect(bonafideWording({ ...base, gender: "Male" }).statement).toContain("son of **Anil Sharma**");
   });
 
-  it("stays correct with no gender, parent, birth date, conduct or purpose", async () => {
-    const bonafideStatement = await wording();
-    const text = bonafideStatement({ ...base, gender: "", parent: "", born: "", conduct: "", purpose: "" });
-    expect(text).toBe("This is to certify that Riya Sharma is a bonafide student of Green Valley School. The student is studying in Class 4-A in the academic session 2026-27, with admission number 1023.");
+  it("stays correct with no gender, parent, conduct or purpose", async () => {
+    const { bonafideWording } = await lib();
+    const text = bonafideWording({ ...base, gender: "", parent: "", conduct: "", purpose: "" });
+    expect(text.statement).toContain("**Riya Sharma** is a bonafide student");
+    expect(text.statement).toContain("The student's particulars");
+    expect(text.closing).toBe("");
+  });
+
+  it("writes the date of birth in figures and words", async () => {
+    const { dateOfBirthLine } = await lib();
+    expect(dateOfBirthLine(new Date("2016-03-12T00:00:00Z"))).toBe("12-03-2016 (Twelfth March Two Thousand Sixteen)");
+    expect(dateOfBirthLine(new Date("2015-08-20T00:00:00Z"))).toBe("20-08-2015 (Twentieth August Two Thousand Fifteen)");
+    expect(dateOfBirthLine(new Date("2009-12-31T00:00:00Z"))).toBe("31-12-2009 (Thirty First December Two Thousand Nine)");
+    expect(dateOfBirthLine(null)).toBe("");
   });
 });
