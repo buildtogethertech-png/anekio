@@ -1477,6 +1477,18 @@ describe("Express portal API", () => {
     expect(published.status).toBe(200);
     expect(published.body.version).toBe(1);
 
+    // A bonafide is written from the student's own record, so it needs students of the office user's school.
+    const { runWithoutTenant } = await import("../../lib/tenant-context");
+    const officeOrgId = (await runWithoutTenant(() => prisma.user.findFirst({ where: { email: fixture.users.office.email }, select: { orgId: true } })))?.orgId ?? null;
+    await runWithoutTenant(() =>
+      prisma.student.createMany({
+        data: [
+          { id: "student-doc-1", orgId: officeOrgId, classId: fixture.classId, admissionNo: "ADM-DOC-1", name: "Anaya Student" },
+          { id: "student-batch-1", orgId: officeOrgId, classId: fixture.classId, admissionNo: "ADM-BATCH-1", name: "First Student" },
+          { id: "student-batch-2", orgId: officeOrgId, classId: fixture.classId, admissionNo: "ADM-BATCH-2", name: "Second Student" },
+        ],
+      })
+    );
     const issued = await request(app)
       .post("/api/v1/act")
       .set(auth)
@@ -1484,7 +1496,7 @@ describe("Express portal API", () => {
         op: "issueDocument",
         templateId,
         subjectType: "STUDENT",
-        subjectId: fixture.studentId,
+        subjectId: "student-doc-1",
         subjectLabel: "Anaya Student",
         data: { school: { name: "Fixture Academy" }, student: { name: "Anaya Student" } },
       });
