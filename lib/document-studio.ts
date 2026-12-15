@@ -2489,7 +2489,8 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     }
     if (item.type === "SIGNATURE" || item.type === "STAMP" || item.type === "PHOTO" || item.type === "IMAGE") {
       const field = item.field || (item.type === "SIGNATURE" ? "school.signPath" : item.type === "STAMP" ? "school.stampPath" : item.type === "IMAGE" ? "school.logoPath" : "student.photo");
-      const src = await assetSrc(atPath(data, field));
+      // There is no class-teacher signature on file: the school's signPath is the principal's, so the teacher signs by hand.
+      const src = item.id === "sign-teacher" && field === "school.signPath" ? "" : await assetSrc(atPath(data, field));
       // Faint logo behind the letter: official look, harder to fake. Nothing when the school has no logo.
       if (item.id === "watermark") return src ? `<img alt="" src="${escapeHtml(src)}" style="${base}object-fit:contain;opacity:.06;filter:grayscale(1)">` : "";
       const round = item.type === "PHOTO" ? "border-radius:8px;" : item.type === "IMAGE" ? "border-radius:10px;" : "";
@@ -3684,7 +3685,12 @@ export function batchDocumentsHtml(rows: Awaited<ReturnType<typeof findBatchDocu
     const match = row.renderedHtml.match(/<main class="page">([\s\S]*?)<\/main>/i);
     return match ? [match[1]] : [];
   });
-  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Document batch</title><style>html,body,.page,svg{-webkit-print-color-adjust:exact;print-color-adjust:exact;color-adjust:exact}body{margin:0;background:#eef2f7;font-family:Arial,sans-serif}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:white;border-bottom:1px solid #d9e2ec}.page{position:relative;width:210mm;height:297mm;margin:18px auto;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;break-after:page}@media print{html,body,.page,svg{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;color-adjust:exact !important}body{background:white}.toolbar{display:none}.page{margin:0;box-shadow:none}}</style></head><body><div class="toolbar"><button onclick="window.print()">Print / Save combined PDF</button> · ${rows.length} documents</div>${pages.map((page) => `<main class="page">${page}</main>`).join("")}</body></html>`;
+  // Each document's own fonts and styles (marks table, fee boxes…); the batch's rules below override page layout.
+  const heads = new Set(rows.flatMap((row) => {
+    const head = row.renderedHtml.match(/<head>([\s\S]*?)<\/head>/i)?.[1] || "";
+    return head.match(/<link [^>]*>|<style>[\s\S]*?<\/style>/gi) || [];
+  }));
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Document batch</title>${[...heads].join("")}<style>.toolbar{display:block}.page{transform:none}html,body,.page,svg{-webkit-print-color-adjust:exact;print-color-adjust:exact;color-adjust:exact}body{margin:0;background:#eef2f7;font-family:Arial,sans-serif}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:white;border-bottom:1px solid #d9e2ec}.page{position:relative;width:210mm;height:297mm;margin:18px auto;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;break-after:page}@media print{html,body,.page,svg{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important;color-adjust:exact !important}body{background:white}.toolbar{display:none}.page{margin:0;box-shadow:none}}</style></head><body><div class="toolbar"><button onclick="window.print()">Print / Save combined PDF</button> · ${rows.length} documents</div>${pages.map((page) => `<main class="page">${page}</main>`).join("")}</body></html>`;
 }
 
 export async function resolveStudentIdCardScanCore(user: AccessUser, input: Record<string, unknown>) {
