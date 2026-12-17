@@ -288,6 +288,7 @@ export function StaffAdmitForm({
       if (f.id === "email") return !form.email.trim();
       if (f.id === "monthlySalary") return !String(form.monthlySalary || "").trim();
       if (f.id === "address") return !form.address.trim();
+      if (f.id === "reportingManager") return !form.managerId;
       if (f.type === "file") return !files[f.id] && !onFile(f.id);
       return !String(custom[f.id] || "").trim();
     }
