@@ -7,6 +7,7 @@ import { can } from "./permissions";
 import { prisma } from "./prisma";
 import { formatInr, publicOrigin } from "./utils";
 import {
+  exactDateRange,
   admitCardBlocked,
   admitCardPendingMonthsRequired,
   feeLineTotal,
@@ -3273,6 +3274,8 @@ function paymentReceiptBase(reference: string | null | undefined) {
 
 function receiptTerm(rows: { title: string; period: string }[]) {
   if (!rows.length) return "";
+  const exact = exactDateRange(rows.map((row) => row.title));
+  if (exact) return exact;
   const months = rows.map((row) => row.period).filter((period) => /^\d{4}-\d{2}$/.test(period)).sort();
   if (months.length === rows.length) {
     const label = (period: string, withYear: boolean) =>
@@ -3291,6 +3294,8 @@ function receiptTerm(rows: { title: string; period: string }[]) {
 }
 
 function receiptRowLabel(row: { title: string; period: string }) {
+  const exact = exactDateRange([row.title]);
+  if (exact) return row.period === "OPENING" ? exact : `${exact} fee`;
   if (/^\d{4}-\d{2}$/.test(row.period)) {
     return `${new Date(`${row.period}-01T00:00:00Z`).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" })} fee`;
   }

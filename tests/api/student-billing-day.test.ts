@@ -166,7 +166,7 @@ describe.sequential("student billing day", () => {
     vi.setSystemTime(at(2026, 12, 31));
     expect(await importRow(row("after", "2027-01-07", { billingday: "7", feetiming: "after" }))).toEqual([]);
     const opening = await prisma.feeInvoice.findFirstOrThrow({ where: { studentId: "after", period: "OPENING" } });
-    expect({ title: opening.title, due: ymd(opening.dueDate), amount: opening.amount }).toEqual({ title: "Fees till 7 January 2027", due: "2027-01-07", amount: 9600 });
+    expect({ title: opening.title, due: ymd(opening.dueDate), amount: opening.amount }).toEqual({ title: "Fees till 7 Jan 2027", due: "2027-01-07", amount: 9600 });
     await runNights(at(2026, 12, 31), at(2027, 3, 7));
     expect(await monthly("after")).toEqual([
       { period: "2027-02", due: "2027-02-07", title: "7 Jan 2027 to 6 Feb 2027 · Monthly fee", amount: 1500 },

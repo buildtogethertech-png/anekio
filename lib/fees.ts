@@ -78,6 +78,12 @@ export function studentBillingDay(student: { billingDay?: number | null }) {
   return typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 31 ? day : null;
 }
 
+const SHORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function exactDate(date: Date) {
+  return `${date.getDate()} ${SHORT_MONTHS[date.getMonth()]} ${date.getFullYear()}`;
+}
+
 /** The fee month an own-day invoice covers: ahead of its date (ADVANCE) or up to the day before it. */
 export function billingCycle(year: number, monthIndex: number, billingDay: number, timing?: string | null) {
   const from = timing === "ADVANCE" ? monthIndex : monthIndex - 1;
@@ -89,8 +95,7 @@ export function billingCycle(year: number, monthIndex: number, billingDay: numbe
 }
 
 export function billingCycleTitle(cycle: { start: Date; end: Date }, templateName: string) {
-  const text = (date: Date) => date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
-  return `${text(cycle.start)} to ${text(cycle.end)} · ${templateName}`;
+  return `${exactDate(cycle.start)} to ${exactDate(cycle.end)} · ${templateName}`;
 }
 
 export const PAYMENT_METHODS = [
@@ -111,7 +116,44 @@ export const PAYMENT_LABEL: Record<string, string> = {
   CHEQUE: "Cheque",
 };
 
+const EXACT_DATE = "\\d{1,2} [A-Z][a-z]{2} \\d{4}";
+const CYCLE_TITLE = new RegExp(`^(${EXACT_DATE}) to (${EXACT_DATE})(?= · |$)`);
+const TILL_TITLE = new RegExp(`^Fees till (${EXACT_DATE})$`);
+
+/**
+ * Period label for invoices of students with their own billing day, whose titles carry exact dates.
+ * Null as soon as any title has no exact dates, so month-wise invoices keep their usual labels.
+ */
+export function exactDateRange(titles: string[]) {
+  const time = (text: string) => {
+    const [day, month, year] = text.split(" ");
+    return new Date(Number(year), SHORT_MONTHS.indexOf(month), Number(day)).getTime();
+  };
+  const starts: string[] = [];
+  const ends: string[] = [];
+  let hasOpening = false;
+  for (const title of titles) {
+    const cycle = CYCLE_TITLE.exec(title);
+    const till = TILL_TITLE.exec(title);
+    if (cycle) starts.push(cycle[1]);
+    else if (till) hasOpening = true;
+    else return null;
+    ends.push((cycle?.[2] || till?.[1])!);
+  }
+  if (!ends.length) return null;
+  const end = ends.sort((a, b) => time(a) - time(b))[ends.length - 1];
+  return hasOpening ? `Fees till ${end}` : `${starts.sort((a, b) => time(a) - time(b))[0]} to ${end}`;
+}
+
+/** "31 Dec 2026 to 30 Jan 2027 · Monthly fee" → "31 Dec – 30 Jan", for narrow columns. */
+export function shortCycleLabel(title?: string) {
+  const cycle = CYCLE_TITLE.exec(title || "");
+  return cycle ? `${cycle[1].slice(0, -5)} – ${cycle[2].slice(0, -5)}` : null;
+}
+
 export function payRangeLabel(titles: string[]) {
+  const exact = exactDateRange(titles);
+  if (exact) return exact;
   const months = titles.map((title) => title.split(" · ")[0]?.trim() || title).filter(Boolean);
   if (!months.length) return "Selected months";
   if (months.length === 1) return months[0];
@@ -884,7 +926,7 @@ export function applicableMonthlyFee(input: {
 
 /** The same invoice for a student with their own billing day: its amount covers fees up to an exact date. */
 export function openingInvoiceTitleTill(date: Date) {
-  return `Fees till ${date.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`;
+  return `Fees till ${exactDate(date)}`;
 }
 
 /** Name of the one-time invoice for dues from before Anekio: "Fees till October 2026" (the last month it covers). */

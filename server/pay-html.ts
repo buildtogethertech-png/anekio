@@ -1,6 +1,6 @@
 import { getSharedInvoice, getStudentPay } from "../lib/pay-public";
 import { invoicePaymentRows } from "../lib/invoice-payments";
-import { feeLineTotal, invoiceBalance, invoiceFeeStatement, parseFeeLines } from "../lib/fees";
+import { exactDateRange, feeLineTotal, invoiceBalance, invoiceFeeStatement, parseFeeLines } from "../lib/fees";
 import { gatewayLabel, gatewayReady, getSchoolPaySecrets } from "../lib/pay-config";
 import { schoolBankLine, schoolFromConfig, schoolLines } from "../lib/school";
 import { feePayUrl, formatInr } from "../lib/utils";
@@ -227,6 +227,8 @@ function classLabel(student: { class: { name: string; section: string } }) {
 function paymentPeriod(rows: { title: string; period: string }[]) {
   if (!rows.length) return "No open invoices";
   if (rows.length === 1) return rows[0].title;
+  const exact = exactDateRange(rows.map((row) => row.title));
+  if (exact) return exact;
   const parsed = rows.map((row) => row.title.split(" · ").map((part) => part.trim()));
   const commonSuffix = parsed[0]?.[1] && parsed.every((parts) => parts[1] === parsed[0][1]) ? parsed[0][1] : "";
   if (commonSuffix && parsed.every((parts) => parts[0])) {

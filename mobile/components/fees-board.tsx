@@ -4,7 +4,7 @@ import { FlatList, Linking, Modal as RnModal, Platform, Pressable, ScrollView, T
 import { SafeAreaView } from "react-native-safe-area-context";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { GeneratePayment, payLinkText, siblingsOf, payRangeLabel, whatsAppDigits } from "./generate-payment";
+import { GeneratePayment, payLinkText, siblingsOf, payRangeLabel, exactDateRange, shortCycleLabel, whatsAppDigits } from "./generate-payment";
 import { FilterBar, type FilterConfig, type FilterValues } from "./filter";
 import { BackLink, Button, Card, Field, Input, Modal, Switch, Toast, useToast } from "./ui";
 import { DateField, MonthField } from "./date-field";
@@ -320,6 +320,8 @@ function periodLabel(period?: string) {
 }
 
 function shortMonth(period?: string, title?: string) {
+  const cycle = shortCycleLabel(title);
+  if (cycle) return cycle;
   if (period && /^\d{4}-\d{2}$/.test(period)) {
     const [year, month] = period.split("-").map(Number);
     return new Date(year, month - 1, 1).toLocaleString("en-IN", { month: "short", year: "numeric" });
@@ -387,6 +389,7 @@ function dueBreakdown(open: Invoice[], fallbackLines: { label: string; amount: n
   return {
     months: open.length,
     monthLabels: open.map((inv) => shortMonth(inv.period, inv.title)),
+    exactRange: exactDateRange(open.map((inv) => inv.title)),
     chargeRows,
     lateRows,
     subtotal,
@@ -403,6 +406,8 @@ function unpaidInvoices(person: Person) {
 
 function unpaidPeriodLabel(open: Invoice[]) {
   if (!open.length) return "—";
+  const exact = exactDateRange(open.map((inv) => inv.title));
+  if (exact) return exact;
   const periods = open.map((inv) => inv.period || "").filter((period) => /^\d{4}-\d{2}$/.test(period));
   if (periods.length === open.length) {
     const sorted = [...periods].sort();
@@ -1665,7 +1670,7 @@ export function FeesBoard() {
         ...breakdown.lateRows.map((row) => ({ ...row, late: true })),
       ]
     : [];
-  const openRange = breakdown.monthLabels.length
+  const openRange = breakdown.exactRange ? breakdown.exactRange : breakdown.monthLabels.length
     ? breakdown.monthLabels.length === 1
       ? breakdown.monthLabels[0]
       : `${breakdown.monthLabels[0]} – ${breakdown.monthLabels[breakdown.monthLabels.length - 1]}`

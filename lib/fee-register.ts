@@ -1,7 +1,7 @@
 import { can, type AccessUser } from "./permissions";
 import { prisma } from "./prisma";
 import { ownClassIdsFor } from "./class-teacher-access";
-import { invoiceBalance, monthLabelFromTitle, parseFeeLines, PAYMENT_LABEL } from "./fees";
+import { invoiceBalance, monthLabelFromTitle, parseFeeLines, PAYMENT_LABEL, shortCycleLabel } from "./fees";
 import { formatInr, publicOrigin } from "./utils";
 import { ensureSchoolSessions } from "./school-session";
 import { schoolFromConfig } from "./school";
@@ -125,6 +125,8 @@ export function compactInr(amount: number) {
 }
 
 export function feeMonthLabel(period: string, title?: string) {
+  const cycle = shortCycleLabel(title);
+  if (cycle) return cycle;
   if (/^\d{4}-\d{2}$/.test(period)) {
     const year = Number(period.slice(0, 4));
     const month = Number(period.slice(5, 7));
