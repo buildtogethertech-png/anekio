@@ -20,9 +20,10 @@ chmod 700 /srv/anekio/shared/backup-db.sh
   echo '0 4 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" http://127.0.0.1:4000/api/cron/health-sync >> /var/log/anekio/cron.log 2>&1 # anekio'
   echo '30 2 * * * /srv/anekio/shared/backup-db.sh >> /var/log/anekio/backup.log 2>&1 # anekio'
   # Monthly fee invoices, 06:00 IST daily (only missing months are created). One school for now: Tagore Public School.
-  # Monthly fee invoices, midnight IST, one line per school that has opted in (Tagore, SSVM, Sri Ramakrishna).
+  # Monthly fee invoices, midnight IST, one line per school that has opted in (Tagore, SSVM, Sri Ramakrishna, Golden Bell).
   echo '0 0 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" "http://127.0.0.1:4000/api/cron/fees?orgId=cmv7op9js0007le06e9oxcmks" >> /var/log/anekio/cron.log 2>&1 # anekio'
   echo '0 0 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" "http://127.0.0.1:4000/api/cron/fees?orgId=cmv2u4bm20007l706s3xwongc" >> /var/log/anekio/cron.log 2>&1 # anekio'
   echo '0 0 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" "http://127.0.0.1:4000/api/cron/fees?orgId=cmwxjvhra0092pa9vlh87otx0" >> /var/log/anekio/cron.log 2>&1 # anekio'
+  echo '0 0 * * * set -a; . '"$ENV"'; set +a; curl -fsS -m 300 -H "Authorization: Bearer $CRON_SECRET" "http://127.0.0.1:4000/api/cron/fees?orgId=cmxslfm8b013tpae3v8xz797z" >> /var/log/anekio/cron.log 2>&1 # anekio'
 ) | crontab -
 echo "crontab installed"
