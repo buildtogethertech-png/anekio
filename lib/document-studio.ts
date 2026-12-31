@@ -2150,6 +2150,21 @@ function moneyNumber(value: unknown) {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Font size at which a one-line value fits its box, from approximate bold character widths. Never below 60%. */
+export function fitFontSize(text: string, fontSize: number, boxWidth: number) {
+  let em = 0;
+  for (const char of text) {
+    if (/[MW@%]/.test(char)) em += 0.92;
+    else if (/[A-Z&₹]/.test(char)) em += char === "I" ? 0.3 : 0.72;
+    else if (/[0-9]/.test(char)) em += 0.66;
+    else if (/[a-z]/.test(char)) em += /[ijlft]/.test(char) ? 0.36 : /[mw]/.test(char) ? 0.9 : 0.61;
+    else if (char.charCodeAt(0) < 128) em += 0.32;
+    else em += 0.7;
+  }
+  const width = em * fontSize;
+  return width <= boxWidth ? fontSize : Math.max(fontSize * 0.6, Math.floor((boxWidth / em) * 10) / 10);
+}
+
 function niceDate(value: unknown) {
   const raw = String(value ?? "").trim();
   const m = raw.match(/^(\d{4})-(\d{2})-(\d{2})(?:[ T](\d{2}):(\d{2}))?/);
@@ -2572,7 +2587,10 @@ async function renderIssuedHtml(layout: DocumentLayout, data: Record<string, unk
     // Paragraph fields (bonafide wording) read better with letter spacing between lines, from the top.
     const paragraph = item.field === "bonafide.statement" || item.field === "bonafide.closing";
     const spaced = bonafideDoc && item.id === "title" ? "letter-spacing:.16em;" : "";
-    return `<div style="${base}${spaced}display:flex;align-items:${paragraph ? "flex-start" : "center"};justify-content:${justify};padding:0 2px;line-height:${paragraph ? 1.75 : 1.15};${paragraph ? "text-align:justify;" : ""}white-space:${wrap};${fill}${item.borderColor ? `border:1px solid ${item.borderColor};` : ""}color:${color}">${background ? printFillLayer(background) : ""}<span style="position:relative;z-index:1">${paragraph ? escapeHtml(display).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : escapeHtml(display)}</span></div>`;
+    // Long school names and terms on fee papers get a smaller font instead of being cut off.
+    const fitted = feeDoc && item.type === "FIELD" && wrap === "nowrap" ? fitFontSize(String(display ?? ""), fontSize, (item.width / 100) * pageWidth * (96 / 25.4) - 4) : fontSize;
+    const fit = fitted < fontSize ? `font-size:${fitted}px;` : "";
+    return `<div style="${base}${fit}${spaced}display:flex;align-items:${paragraph ? "flex-start" : "center"};justify-content:${justify};padding:0 2px;line-height:${paragraph ? 1.75 : 1.15};${paragraph ? "text-align:justify;" : ""}white-space:${wrap};${fill}${item.borderColor ? `border:1px solid ${item.borderColor};` : ""}color:${color}">${background ? printFillLayer(background) : ""}<span style="position:relative;z-index:1">${paragraph ? escapeHtml(display).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>") : escapeHtml(display)}</span></div>`;
   }))).join("")));
   const previewScale = pageSize === "CR80" ? 3.2 : 1;
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${escapeHtml(atPath(data, "document.number"))}</title><link rel="preconnect" href="https://fonts.googleapis.com"><link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800&display=swap" rel="stylesheet">${bonafideDoc ? `<link href="https://fonts.googleapis.com/css2?family=Noto+Serif:wght@400;600;700&display=swap" rel="stylesheet">` : ""}<style>${bonafideDoc ? `.page{font-family:"Noto Serif",Georgia,"Times New Roman",serif}` : ""}@page{size:${pageWidth}mm ${pageHeight}mm;margin:0}html,body,.page,table,th,td,div,span,svg{${PRINT_COLOR_CSS}}body{margin:0;background:#e8edf2;font-family:Inter,system-ui,"Segoe UI",sans-serif;color:#0f172a}.toolbar{position:sticky;top:0;z-index:2;padding:12px;text-align:center;background:#eef2f7}.page-wrap{display:flex;flex-direction:column;align-items:center;padding:24px}.page{position:relative;flex-shrink:0;width:${pageWidth}mm;height:${pageHeight}mm;background:white;box-shadow:0 2px 18px #102a4322;overflow:hidden;transform:scale(${previewScale});transform-origin:top center;margin-bottom:${pageSize === "CR80" ? "260px" : "24px"}}table{width:100%;height:auto;border-collapse:collapse;font-size:inherit}th{color:#fff;padding:6px 8px;font-size:8px;letter-spacing:.08em;text-transform:uppercase;font-weight:700;border:none;text-align:left}td{padding:5px 8px;border-bottom:1px solid #E2E8F0;color:#0f172a;font-weight:600;vertical-align:middle}td.num,th.num{text-align:center}td.amt,th.amt{text-align:right;font-variant-numeric:tabular-nums}.admit-table table{border:1px solid #E2E8F0}.admit-table th{padding:5px 8px;font-size:7px}.admit-table td{padding:6px 8px;border-right:1px solid #EEF2F7}.admit-table td:last-child{width:22%}.admit-table th:first-child,.admit-table td:first-child{width:24%;white-space:nowrap}.admit-table.tight td{padding:3px 8px;font-size:8px}.framed-table{display:flex;flex-direction:column;justify-content:space-between;height:100%;box-sizing:border-box;border:1px solid #E2E8F0;border-radius:8px;overflow:hidden}.framed-table th{padding:7px 10px}.framed-table td{padding:6px 10px}.table-total{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;border-top:1px solid #CBD5E1;font-size:11px;color:#0F172A;font-weight:700;font-variant-numeric:tabular-nums}.table-total b{font-size:12px}.framed-table.pay-box{justify-content:flex-start}.pay-box td{padding:4px 10px;font-weight:500;color:#334155}.pay-box tr:last-child td{border-bottom:none}.bars-table{height:100%;border:1px solid #E2E8F0;border-radius:10px;overflow:hidden;box-sizing:border-box}.bars-table table{height:auto}.bars-table th{height:8mm;padding:0 12px;font-size:8px}.bars-table td{padding:0 12px;border-bottom:1px solid #EEF2F7;font-size:12px}.bars-table tr:last-child td{border-bottom:none}.bars-table td.sub{font-weight:700;color:#0F1E3D;width:28%}.bars-table td.mk,.bars-table th.mk{width:15%;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.bars-table td.mk b{font-size:14px;color:#0F1E3D}.bars-table td.mk .of{color:#94A3B8;font-weight:600}.bars-table td.bar,.bars-table th.bar{width:46%;padding-left:20px}.bars-table .barline{display:flex;align-items:center;gap:10px}.bars-table .track{position:relative;flex:1;height:8px;border-radius:99px;overflow:hidden}.bars-table .pc{width:40px;text-align:right;color:#475569;font-variant-numeric:tabular-nums;font-size:10px;font-weight:700}.bars-table .fill{position:relative;height:100%;border-radius:99px;overflow:hidden;z-index:1}.bars-table td.gr,.bars-table th.gr{width:11%;text-align:center}.bars-table .chip{position:relative;display:inline-block;min-width:26px;padding:2px 8px;border-radius:99px;overflow:hidden;font-weight:800;font-size:10px}.empty-table{border:1px dashed #E2E8F0;border-radius:8px;padding:8px;color:#64748b;font-size:8px}.toolbar button{font:600 14px Inter,system-ui,sans-serif;padding:10px 20px;border:0;border-radius:999px;background:#1E2A44;color:#fff;cursor:pointer;box-shadow:0 1px 3px #0f172a33}.toolbar{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}.toolbar .wa{display:inline-flex;align-items:center;gap:6px;font:600 14px Inter,system-ui,sans-serif;padding:10px 18px;border-radius:999px;background:#16A34A;color:#fff;text-decoration:none;box-shadow:0 1px 3px #0f172a33}.toolbar .wa[hidden]{display:none}@media print{html,body,.page,*{${PRINT_COLOR_CSS_IMPORTANT}}body{background:white}.toolbar{display:none}.page-wrap{display:block !important;padding:0 !important;height:auto !important;overflow:visible !important}.page{margin:0 !important;box-shadow:none;transform:none !important;break-after:page}.page:last-child{break-after:auto}}</style></head><body><div class="toolbar"><button onclick="window.print()">Download PDF</button><a id="wa-share" class="wa" target="_blank" rel="noopener" hidden data-text="${escapeHtml(shareLine)}"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.2-.4.2-.4.7-1.3.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3 1 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.4-.3Z"/></svg>WhatsApp</a></div><div class="page-wrap">${pageContents.map((content) => `<main class="page">${content}</main>`).join("")}</div>${pageSize === "CR80" ? "" : PHONE_FIT_SCRIPT}${WHATSAPP_SHARE_SCRIPT}</body></html>`;
@@ -3204,8 +3222,10 @@ export async function renderActiveFeeInvoiceTemplateHtml(token: string) {
   const receiptNumber = balance.paid > 0
     ? `${paymentReceiptNumber(latestPayment, invoice.id)}${paymentRows.length > 1 ? ` +${paymentRows.length - 1} more` : ""}`
     : "";
+  // Students billed on their own date: say which days each charge is for ("Tuition (31 Dec 2026 to 30 Jan 2027)").
+  const cycle = invoice.period === "OPENING" ? null : exactDateRange([invoice.title]);
   const lines = statementLines.map((row) => ({
-    item: row.label,
+    item: cycle && row.value > 0 ? `${row.label} (${cycle})` : row.label,
     amount: formatInr(row.value),
   }));
   const payUrl = `${publicOrigin()}/pay/${encodeURIComponent(token)}`;
@@ -3234,7 +3254,7 @@ export async function renderActiveFeeInvoiceTemplateHtml(token: string) {
       receiptLabel: receiptNumber ? "Receipt No." : "",
       receiptNumber,
       payments: paymentRows,
-      term: invoice.title,
+      term: invoiceTerm(invoice),
       upiId: school.upiId,
       bankName: school.bankName,
       account: [school.bankAccountName, school.bankAccountNumber, school.bankIfsc].filter(Boolean).join(" · "),
@@ -3243,8 +3263,8 @@ export async function renderActiveFeeInvoiceTemplateHtml(token: string) {
     document: {
       type: "FEE_INVOICE",
       number: invoice.id.slice(-8).toUpperCase(),
-      issueDate: new Date().toISOString().slice(0, 10),
-      dueDate: invoice.dueDate.toISOString().slice(0, 10),
+      issueDate: indiaDay(new Date()),
+      dueDate: indiaDay(invoice.dueDate),
       verifyId: token.slice(0, 10).toUpperCase(),
     },
   };
@@ -3270,6 +3290,16 @@ function paymentReceiptNumber(payment: { reference?: string | null; receipt?: { 
 
 function paymentReceiptBase(reference: string | null | undefined) {
   return String(reference || "").trim().split(":")[0] || "";
+}
+
+/** Calendar day in India. Dates are stored at midnight India time, which is still the previous day in UTC. */
+function indiaDay(value: Date) {
+  return value.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+}
+
+/** A monthly invoice's term is its month or exact dates; class and session are printed elsewhere on the page. */
+function invoiceTerm(invoice: { title: string; period: string }) {
+  return /^\d{4}-\d{2}$/.test(invoice.period) ? invoice.title.split(" · ")[0].trim() || invoice.title : invoice.title;
 }
 
 function receiptTerm(rows: { title: string; period: string }[]) {
@@ -3465,8 +3495,8 @@ export async function renderActivePaymentReceiptTemplateHtml(token: string, rece
     document: {
       type: "PAYMENT_RECEIPT",
       number: receiptNumber,
-      issueDate: (latestPayment?.paidAt || new Date()).toISOString().slice(0, 10),
-      dueDate: invoice.dueDate.toISOString().slice(0, 10),
+      issueDate: indiaDay(latestPayment?.paidAt || new Date()),
+      dueDate: indiaDay(invoice.dueDate),
       verifyId: token.slice(0, 10).toUpperCase(),
     },
   };
