@@ -19,7 +19,7 @@ import { admissionFormFields, parentAdmissionContact, staffOnboardingFormFields,
 import { saveStudentAnswers } from "./custom-fields";
 import { configuredAdmissionFormJson, configuredFormJson } from "./admission-form-config";
 import { assignStudentRollNumber } from "./student-rolls";
-import { feePeriodAfter, OPENING_LINE_LABEL, openingInvoiceTitle } from "./fees";
+import { dueDateForMonth, feePeriodAfter, feePeriodBefore, OPENING_LINE_LABEL, openingInvoiceTitle, openingInvoiceTitleTill } from "./fees";
 import { reconcileSalaryHistory } from "./salary-history";
 
 const ONBOARDING_STATE_ID = "school";
@@ -173,10 +173,37 @@ function currentMonthPeriod(date = new Date()) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
 }
 
-/** Opening balances: a row's amount covers fees up to the month of its Due date. */
+type OpeningBilling = { day: number; timing: "ADVANCE" | "AFTER" };
+
+/**
+ * Optional opening-balance columns for schools that bill each student on their own date.
+ * With a Billing day, the amount covers fees up to the exact Due date and the next fee month starts there.
+ */
+function openingRowBilling(row: ImportRow, today = new Date()): { error: string } | { billing: OpeningBilling | null } {
+  const dayText = sheetCell(row, "Billing day");
+  const timing = sheetCell(row, "Fee timing").toUpperCase();
+  if (!dayText) return timing ? { error: "fee timing needs a billing day." } : { billing: null };
+  const day = Number(dayText);
+  if (!/^\d{1,2}$/.test(dayText) || day < 1 || day > 31) return { error: "billing day must be a number from 1 to 31." };
+  if (timing !== "ADVANCE" && timing !== "AFTER") return { error: "fee timing must be ADVANCE or AFTER when a billing day is set." };
+  const due = sheetCell(row, "Due date");
+  if (validDate(due)) {
+    const [year, month, date] = due.split("-").map(Number);
+    if (dueDateForMonth(year, month - 1, day).getDate() !== date) return { error: `billing day ${day} does not match the due date ${due}.` };
+    const oldest = new Date(today.getFullYear(), today.getMonth() - 3, today.getDate());
+    if (new Date(year, month - 1, date) < oldest) return { error: `due date ${due} is more than 3 months old. Check the year.` };
+  }
+  return { billing: { day, timing } };
+}
+
+/** Opening balances: the last month a row's amount covers. Monthly invoices start the month after. */
 function openingRowPeriod(row: ImportRow) {
   const due = sheetCell(row, "Due date");
-  return validDate(due) ? due.slice(0, 7) : "";
+  if (!validDate(due)) return "";
+  const parsed = openingRowBilling(row);
+  // In advance, the invoice raised on the due date itself is already for the next fee month.
+  if ("billing" in parsed && parsed.billing?.timing === "ADVANCE") return feePeriodBefore(due.slice(0, 7));
+  return due.slice(0, 7);
 }
 
 function openingCoveragePeriod(rows: ImportRow[]) {
@@ -1806,6 +1833,8 @@ async function validateRows(kind: ImportKind, rows: ImportRow[], coveragePeriod?
     }
     if ("error" in parsedAmount) errors.push(rowError(row, parsedAmount.error));
     if (!validDate(dueDate)) errors.push(rowError(row, "due date must use YYYY-MM-DD."));
+    const parsedBilling = openingRowBilling(row);
+    if ("error" in parsedBilling) errors.push(rowError(row, parsedBilling.error));
   });
   if (kind === "students" && forms) errors.push(...(await studentRollPlan(prisma, rows, forms.admission)).errors);
   return errors;
@@ -2225,7 +2254,11 @@ async function applyOpeningBalances(db: OnboardingDb, rows: ImportRow[], coverag
     if (!validDate(dueDateText)) throw new Error(rowError(row, "due date must use YYYY-MM-DD."));
     const dueDate = new Date(`${dueDateText}T00:00:00`);
     const amount = parsedAmount.amount;
+    const parsedBilling = openingRowBilling(row);
+    if ("error" in parsedBilling) throw new Error(rowError(row, parsedBilling.error));
+    const billing = parsedBilling.billing;
     const generatedThrough = openingRowPeriod(row) || coveragePeriod;
+    const title = billing ? openingInvoiceTitleTill(dueDate) : openingInvoiceTitle(generatedThrough, dueDate);
     const alreadyBilled = await db.feeInvoice.findFirst({
       where: { studentId: student.id, period: { gte: "0000-01", lte: generatedThrough } },
       select: { period: true },
@@ -2243,7 +2276,7 @@ async function applyOpeningBalances(db: OnboardingDb, rows: ImportRow[], coverag
         data: {
           kind: "OPENING",
           generatedThrough,
-          title: openingInvoiceTitle(generatedThrough, dueDate),
+          title,
           amount,
           linesJson: JSON.stringify([{ label: OPENING_LINE_LABEL, kind: "FLAT", amount }]),
           dueDate,
@@ -2261,7 +2294,7 @@ async function applyOpeningBalances(db: OnboardingDb, rows: ImportRow[], coverag
           period: "OPENING",
           kind: "OPENING",
           generatedThrough,
-          title: openingInvoiceTitle(generatedThrough, dueDate),
+          title,
           amount,
           linesJson: JSON.stringify([{ label: OPENING_LINE_LABEL, kind: "FLAT", amount }]),
           dueDate,
@@ -2272,7 +2305,13 @@ async function applyOpeningBalances(db: OnboardingDb, rows: ImportRow[], coverag
       created += 1;
     }
     const firstUnbilledPeriod = feePeriodAfter(generatedThrough);
-    if (student.billingStartPeriod < firstUnbilledPeriod) {
+    if (billing) {
+      // The sheet states exactly where this student's billing resumes, so a corrected sheet can also move it back.
+      await db.student.update({
+        where: { id: student.id },
+        data: { billingStartPeriod: firstUnbilledPeriod, billingDay: billing.day, billingTiming: billing.timing },
+      });
+    } else if (student.billingStartPeriod < firstUnbilledPeriod) {
       await db.student.update({
         where: { id: student.id },
         data: { billingStartPeriod: firstUnbilledPeriod },

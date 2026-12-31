@@ -72,6 +72,27 @@ export function dueDateForMonth(year: number, monthIndex: number, dueDay: number
   return new Date(year, monthIndex, Math.min(Math.max(1, dueDay), last));
 }
 
+/** A student's own billing day, or null when the student is billed with the class. */
+export function studentBillingDay(student: { billingDay?: number | null }) {
+  const day = student.billingDay;
+  return typeof day === "number" && Number.isInteger(day) && day >= 1 && day <= 31 ? day : null;
+}
+
+/** The fee month an own-day invoice covers: ahead of its date (ADVANCE) or up to the day before it. */
+export function billingCycle(year: number, monthIndex: number, billingDay: number, timing?: string | null) {
+  const from = timing === "ADVANCE" ? monthIndex : monthIndex - 1;
+  const start = new Date(year, from, 1);
+  const next = new Date(year, from + 1, 1);
+  const end = dueDateForMonth(next.getFullYear(), next.getMonth(), billingDay);
+  end.setDate(end.getDate() - 1);
+  return { start: dueDateForMonth(start.getFullYear(), start.getMonth(), billingDay), end };
+}
+
+export function billingCycleTitle(cycle: { start: Date; end: Date }, templateName: string) {
+  const text = (date: Date) => date.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+  return `${text(cycle.start)} to ${text(cycle.end)} · ${templateName}`;
+}
+
 export const PAYMENT_METHODS = [
   { id: "CASH", label: "Cash", hint: "Collected at the desk" },
   { id: "UPI", label: "UPI", hint: "GPay / PhonePe / school QR — enter UTR" },
@@ -859,6 +880,11 @@ export function applicableMonthlyFee(input: {
   const extras = feeAddOnInvoiceLines(input.addOns, input.period, classFee);
   const total = feeLineTotal(lines).total;
   return { classFee, extras, lines, total };
+}
+
+/** The same invoice for a student with their own billing day: its amount covers fees up to an exact date. */
+export function openingInvoiceTitleTill(date: Date) {
+  return `Fees till ${date.toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" })}`;
 }
 
 /** Name of the one-time invoice for dues from before Anekio: "Fees till October 2026" (the last month it covers). */

@@ -2,7 +2,10 @@ import { randomUUID } from "node:crypto";
 import { InvoiceStatus, type FeeLine, type FeeTemplate } from "@prisma/client";
 import { prisma } from "./prisma";
 import {
+  billingCycle,
+  billingCycleTitle,
   composeStudentFeeLines,
+  studentBillingDay,
   studentMayBeBilledForPeriod,
   dueDateForMonth,
   feeLineTotal,
@@ -55,11 +58,18 @@ function templateMonthsThrough(template: Pick<FeeTemplate, "startsPeriod" | "end
   return months;
 }
 
+/** A student with their own billing day is not billed for a month until that day arrives. */
+function billingDayReached(student: { billingDay: number | null }, month: FeeMonth, asOf: Date) {
+  const day = studentBillingDay(student);
+  return day === null || dueDateForMonth(month.year, month.monthIndex, day) <= asOf;
+}
+
 /** The button and cron choose different scopes, but issue each template with the same rules. */
-export async function issueTemplateMonthlyInvoices(template: FeeTemplate & { lines: FeeLine[] }, months: FeeMonth[], opts: { dryRun?: boolean } = {}) {
+export async function issueTemplateMonthlyInvoices(template: FeeTemplate & { lines: FeeLine[] }, months: FeeMonth[], opts: { dryRun?: boolean; asOf?: Date } = {}) {
+  const asOf = opts.asOf || new Date();
   const students = await prisma.student.findMany({
     where: { classId: template.classId },
-    select: { id: true, billingStartPeriod: true, feeAddOns: { where: { active: true } } },
+    select: { id: true, billingStartPeriod: true, billingDay: true, billingTiming: true, feeAddOns: { where: { active: true } } },
   });
   if (!students.length || !template.lines.length || !months.length) return { created: 0, amount: 0, studentCount: students.length, months: [] as string[] };
 
@@ -70,10 +80,12 @@ export async function issueTemplateMonthlyInvoices(template: FeeTemplate & { lin
   const have = coveredPeriods(existing);
   const rows = [];
   for (const student of students) {
+    const billingDay = studentBillingDay(student);
     for (const month of months) {
       if (template.startsPeriod && month.period < template.startsPeriod) continue;
       if (template.endsPeriod && month.period > template.endsPeriod) continue;
       if (!studentMayBeBilledForPeriod(student, month.period)) continue;
+      if (!billingDayReached(student, month, asOf)) continue;
       if (have.has(`${student.id}:${month.period}`)) continue;
       const lines = composeStudentFeeLines(template.lines, student.feeAddOns, month.period);
       if (!lines.length) continue;
@@ -83,10 +95,12 @@ export async function issueTemplateMonthlyInvoices(template: FeeTemplate & { lin
         classId: template.classId,
         templateId: template.id,
         period: month.period,
-        title: monthFeeTitle(month.year, month.monthIndex, template.name),
+        title: billingDay === null
+          ? monthFeeTitle(month.year, month.monthIndex, template.name)
+          : billingCycleTitle(billingCycle(month.year, month.monthIndex, billingDay, student.billingTiming), template.name),
         amount: feeLineTotal(lines).total,
         linesJson: JSON.stringify(lines),
-        dueDate: dueDateForMonth(month.year, month.monthIndex, template.dueDay),
+        dueDate: dueDateForMonth(month.year, month.monthIndex, billingDay ?? template.dueDay),
         metadataJson: invoiceLateMetadata(template),
         shareToken: randomUUID(),
         status: InvoiceStatus.DUE,
@@ -105,7 +119,7 @@ export async function issueTemplateMonthlyInvoices(template: FeeTemplate & { lin
 export async function previewDueFees(classId: string, asOf = new Date(), sessionId?: string) {
   const { months } = await sessionRange(sessionId, asOf);
   const [students, existing] = await Promise.all([
-    prisma.student.findMany({ where: { classId }, select: { id: true, billingStartPeriod: true } }),
+    prisma.student.findMany({ where: { classId }, select: { id: true, billingStartPeriod: true, billingDay: true } }),
     prisma.feeInvoice.findMany({
       where: { classId },
       select: { period: true, studentId: true },
@@ -115,7 +129,7 @@ export async function previewDueFees(classId: string, asOf = new Date(), session
   return {
     studentCount: students.length,
     months: months.map((m) => {
-      const eligible = students.filter((s) => studentMayBeBilledForPeriod(s, m.period) || have.has(`${s.id}:${m.period}`));
+      const eligible = students.filter((s) => (studentMayBeBilledForPeriod(s, m.period) && billingDayReached(s, m, asOf)) || have.has(`${s.id}:${m.period}`));
       const already = eligible.filter((s) => have.has(`${s.id}:${m.period}`)).length;
       return {
         period: m.period,
@@ -149,7 +163,7 @@ export async function issueDueFeesCore(asOf = new Date(), classId?: string, sess
 
   for (const template of templates) {
     const months = scoped ? scoped.months : templateMonthsThrough(template, asOf);
-    const result = await issueTemplateMonthlyInvoices(template, months, { dryRun: opts.dryRun });
+    const result = await issueTemplateMonthlyInvoices(template, months, { dryRun: opts.dryRun, asOf });
     created += result.created;
     amount += result.amount;
     added.push(...result.months);

@@ -417,6 +417,11 @@ model Student {
   notices            Notice[]
   payToken           String?                  @unique
   billingStartPeriod String                   @default("")
+  /// Day of the month (1-31) this student's monthly invoice is issued and due. Empty: billed with the class,
+  /// on the 1st, due on the class template's due day. 29-31 fall on the last day of a shorter month.
+  billingDay          Int?
+  /// Only with billingDay. ADVANCE: the invoice is for the month ahead. Otherwise it is for the month just finished.
+  billingTiming       String                   @default("")
   /// Values for the school's custom admission-form fields (custom_* ids), as JSON.
   admissionDataJson  String                   @default("{}")
   /// The enquiry this student was admitted from (one student per enquiry).
