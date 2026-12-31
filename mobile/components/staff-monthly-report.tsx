@@ -64,10 +64,14 @@ export function monthRows(staff: Person[], month: string, calendar: SchoolCalend
           row.inSum += arrived;
           row.inCount += 1;
         }
-        const late = status === "LATE" || String(d?.computedStatus || "").toUpperCase() === "LATE" || (inAt && liveMarkFromIn(status, inAt, own.startTime, own.graceMinutes) === "LATE");
+        const late = status === "LATE" || String(d?.computedStatus || "").toUpperCase() === "LATE" || (inAt && !d?.shiftMarks?.length && liveMarkFromIn(status, inAt, own.startTime, own.graceMinutes) === "LATE");
         if (late) {
           row.late += 1;
-          const min = inAt ? minutesLate(inAt, d?.startTimeUsed || own.startTime) : 0;
+          const min = d?.shiftMarks?.length
+            ? d.shiftMarks.reduce((sum, m) => sum + (m.status === "LATE" && m.inAt ? minutesLate(m.inAt, m.startTime) : 0), 0)
+            : inAt
+              ? minutesLate(inAt, d?.startTimeUsed || own.startTime)
+              : 0;
           if (min > 0 && min <= MAX_LATE_MIN) row.lateMin += min;
           else row.lateUntimed += 1;
         }

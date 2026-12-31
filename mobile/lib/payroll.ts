@@ -177,6 +177,8 @@ export function summarizePayroll(input: {
   rules: PayrollRules;
   salary: number;
   otherAdj?: number;
+  /** Two or more shifts a day: days with a missed shift. The day's pay is split equally over its shifts. */
+  shiftDays?: Map<string, ShiftsDone>;
 }) {
   const rules = input.rules;
   const basis: SalaryBasis = rules.salaryBasis || "CALENDAR";
@@ -191,12 +193,29 @@ export function summarizePayroll(input: {
   let leave = 0;
   let halfDay = 0;
   let payable = 0;
+  let shiftCut = 0;
+  let missedShifts = 0;
+  let shiftCredit = 0;
   for (const date of workingDates) {
     const mark = markOf(date);
+    const split = mark === "HALF_DAY" ? input.shiftDays?.get(date) : undefined;
+    if (split) {
+      const full = Math.min(1, Math.max(0, rules.presentCredit));
+      const missed = split.total - split.done;
+      halfDay += 1;
+      payable += full;
+      shiftCredit += split.done / split.total;
+      missedShifts += missed;
+      shiftCut += (missed / split.total) * Math.max(0, full - Math.min(1, Math.max(0, rules.absentCredit)));
+      continue;
+    }
     if (mark === "PRESENT" || mark === "LATE") present += 1;
     else if (mark === "ABSENT") absent += 1;
     else if (mark === "LEAVE") leave += 1;
-    else if (mark === "HALF_DAY") halfDay += 1;
+    else if (mark === "HALF_DAY") {
+      halfDay += 1;
+      shiftCredit += rules.halfDayCredit;
+    }
     payable += creditOf(date);
   }
   const working = workingDates.length;
@@ -222,16 +241,18 @@ export function summarizePayroll(input: {
     });
   }
 
-  const attendancePct = working ? ((present + leave + halfDay * rules.halfDayCredit) / working) * 100 : 0;
+  const attendancePct = working ? ((present + leave + shiftCredit) / working) * 100 : 0;
   const otherAdj = input.otherAdj || 0;
   const lateDates = workingDates.filter((date) => markOf(date) === "LATE");
   const batch = lateLeaveBatch(lateDates.length, rules);
   const lateCutDays = batch.lateLeaveDays * (rules.latePenaltyDays || 1);
   const lopDays = Math.max(0, working - payable) + unpaidOffDays + sandwichDays + lateCutDays;
   const divisor = basis === "CALENDAR" ? input.dates.length : basis === "FIXED" ? rules.fixedMonthDays : working;
-  const payableDays = roundHalf(Math.max(0, divisor - lopDays));
+  // Missed shifts are cut on their own, so everyone else still rounds to half days exactly as before.
+  const exactDays = Math.max(0, roundHalf(Math.max(0, divisor - lopDays)) - shiftCut);
+  const payableDays = roundMoney(exactDays);
   const dailySalary = divisor ? roundMoney(input.salary / divisor) : 0;
-  const earned = !working || !divisor ? 0 : payableDays === divisor ? input.salary : roundMoney(dailySalary * payableDays);
+  const earned = !working || !divisor ? 0 : payableDays === divisor ? input.salary : roundMoney(dailySalary * exactDays);
   const extraLateCut = 0;
   const finalAmount = roundMoney(earned + otherAdj - extraLateCut);
   const attendanceAdj = roundMoney(finalAmount - input.salary - otherAdj);
@@ -249,7 +270,9 @@ export function summarizePayroll(input: {
     lateCutDays,
     unpaidOffDays,
     sandwichDays,
-    lopDays,
+    missedShifts,
+    shiftCutDays: roundMoney(shiftCut),
+    lopDays: lopDays + shiftCut,
     extraLateCut,
     payableDays,
     attendancePct,
@@ -325,14 +348,158 @@ export function normalizeHHmm(value: string) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
-/** One stretch of a person's shift history. Empty shiftId = no shift (school time). */
-export type ShiftSpan = { from: string; shiftId: string; name: string; startTime: string; endTime: string; graceMinutes: number };
+/** One shift with the times it was given with. */
+export type ShiftPart = { shiftId: string; name: string; startTime: string; endTime: string; graceMinutes: number };
+/** One stretch of a person's shift history. Empty shiftId = no shift (school time). `more`: their other shifts on the same days. */
+export type ShiftSpan = ShiftPart & { from: string; more?: ShiftPart[] };
+/** How one shift of a two-shift day went. Empty status = not marked yet. */
+export type ShiftMark = ShiftPart & { status: "" | "PRESENT" | "LATE" | "ABSENT"; inAt: string; outAt: string; via?: string };
 
-/** The shift a person is in on a day (YYYY-MM-DD), or null when they follow school time. */
+/** The shift a person is in on a day (YYYY-MM-DD), or null when they follow school time. With two shifts, the earlier one. */
 export function shiftOn(spans: ShiftSpan[] | undefined, date: string): ShiftSpan | null {
   let hit: ShiftSpan | null = null;
   for (const span of spans ?? []) if (span.from <= date && (!hit || span.from >= hit.from)) hit = span;
   return hit?.startTime ? hit : null;
+}
+
+/** Every shift a person works on a day, earliest first. Empty = school time. */
+export function shiftsOn(spans: ShiftSpan[] | undefined, date: string): ShiftPart[] {
+  const hit = shiftOn(spans, date);
+  if (!hit) return [];
+  const { shiftId, name, startTime, endTime, graceMinutes } = hit;
+  return [{ shiftId, name, startTime, endTime, graceMinutes }, ...(hit.more ?? [])].sort((a, b) => a.startTime.localeCompare(b.startTime));
+}
+
+const minuteOf = (value: string) => parseMinutes(value) ?? 0;
+
+/** Which shift a time belongs to: the next shift's turn starts halfway through the break before it. */
+function shiftIndexAt(parts: ShiftPart[], minute: number) {
+  let index = 0;
+  for (let i = 1; i < parts.length; i += 1) if (minute >= (minuteOf(parts[i - 1].endTime) + minuteOf(parts[i].startTime)) / 2) index = i;
+  return index;
+}
+
+const entered = (m: ShiftMark) => Boolean(m.inAt || m.outAt || m.status === "PRESENT" || m.status === "LATE");
+
+function arrive(mark: ShiftMark, inAt: string, via?: string): ShiftMark {
+  return { ...mark, inAt, outAt: "", status: classifyFromIn(inAt, mark.startTime, mark.graceMinutes)?.status ?? "PRESENT", ...(via ? { via } : {}) };
+}
+
+/** The day's mark for each shift, from what was saved. A day saved before the second shift was given counts for the shift it falls in. */
+export function shiftMarksFor(
+  parts: ShiftPart[],
+  day?: { status?: string | null; inAt?: string | null; outAt?: string | null; shiftMarks?: ShiftMark[] } | null
+): ShiftMark[] {
+  const out: ShiftMark[] = parts.map((p) => ({ ...p, status: "", inAt: "", outAt: "" }));
+  if (!day || !out.length) return out;
+  if (day.shiftMarks?.length) {
+    for (const saved of day.shiftMarks) {
+      let i = parts.findIndex((p) => p.shiftId === saved.shiftId);
+      if (i < 0 && saved.inAt) i = shiftIndexAt(parts, minuteOf(saved.inAt));
+      if (i < 0 || out[i].status) continue;
+      const base = { ...out[i], ...(saved.via ? { via: saved.via } : {}) };
+      out[i] = saved.inAt ? { ...arrive(base, saved.inAt), outAt: saved.outAt } : { ...base, status: saved.status, outAt: saved.outAt };
+    }
+    return out;
+  }
+  const status = String(day.status || "").toUpperCase();
+  if (day.inAt) {
+    const i = shiftIndexAt(parts, minuteOf(day.inAt));
+    out[i] = arrive(out[i], day.inAt);
+    return day.outAt ? tapShift(out, day.outAt, "", true).marks : out;
+  }
+  if (status === "ABSENT") return out.map((m) => ({ ...m, status: "ABSENT" }));
+  if (status === "PRESENT" || status === "LATE") out[0].status = status;
+  return out;
+}
+
+/**
+ * A check in / out at `at`. Out of the shift they are in, or into the next one once its turn has come.
+ * Someone who stayed through both shifts (no gap, or still in past the middle of the next) is checked out, not late.
+ */
+export function tapShift(before: ShiftMark[], at: string, via = "", leaving = false): { kind: "in" | "out"; index: number; marks: ShiftMark[] } {
+  const marks = before.map((m) => ({ ...m }));
+  const t = minuteOf(at);
+  const index = shiftIndexAt(marks, t);
+  let last = -1;
+  marks.forEach((m, i) => {
+    if (entered(m)) last = i;
+  });
+  const out = (i: number) => {
+    marks[i].outAt = at;
+    return { kind: "out" as const, index: i, marks };
+  };
+  if (last >= index) return out(last);
+  if (last >= 0) {
+    const start = minuteOf(marks[index].startTime);
+    const end = minuteOf(marks[index].endTime);
+    if (marks[last].outAt) {
+      if (leaving || t >= end) return out(last);
+    } else {
+      const backToBack = start - minuteOf(marks[index - 1].endTime) <= 15;
+      if (t <= start && (backToBack || leaving)) return out(last);
+      if (backToBack || leaving || t >= (start + end) / 2) {
+        marks[last].outAt = marks[last].endTime;
+        for (let i = last + 1; i <= index; i += 1) marks[i] = { ...marks[i], status: "PRESENT", outAt: i === index ? at : marks[i].endTime };
+        return { kind: "out", index, marks };
+      }
+    }
+  }
+  for (let i = last + 1; i < index; i += 1) if (!marks[i].status) marks[i].status = "ABSENT";
+  marks[index] = arrive(marks[index], at, via);
+  return { kind: "in", index, marks };
+}
+
+/** One result for the whole day, used for pay: any late = one Late; one shift missed and one worked = Half day. */
+export function dayOfShifts(marks: ShiftMark[]) {
+  const done = marks.filter((m) => m.status);
+  if (!done.length) return null;
+  const came = done.filter((m) => m.status !== "ABSENT");
+  const last = came[came.length - 1];
+  const first = came.find((m) => m.inAt);
+  const status: "PRESENT" | "LATE" | "ABSENT" | "HALF_DAY" = !came.length
+    ? "ABSENT"
+    : came.length < done.length
+      ? "HALF_DAY"
+      : came.some((m) => m.status === "LATE")
+        ? "LATE"
+        : "PRESENT";
+  return { status, inAt: first?.inAt ?? "", outAt: last?.outAt ?? "", startTimeUsed: first?.startTime ?? "" };
+}
+
+export type ShiftsDone = { done: number; total: number };
+type ShiftDay = { status?: string | null; computedStatus?: string | null; shiftMarks?: ShiftMark[] };
+
+/**
+ * A day where they worked some shifts and missed others, e.g. 3 of 4. Once the day is over, a shift nobody marked is missed.
+ * Null when nothing was missed, or when the office set the day's result by hand (that result stays).
+ */
+export function shiftsDone(day: ShiftDay | null | undefined, over: boolean): ShiftsDone | null {
+  const marks = day?.shiftMarks ?? [];
+  if (marks.length < 2 || !day?.status || day.status !== day.computedStatus) return null;
+  if (!["PRESENT", "LATE", "HALF_DAY"].includes(day.status)) return null;
+  const done = marks.filter((m) => m.status === "PRESENT" || m.status === "LATE").length;
+  const missed = marks.filter((m) => m.status === "ABSENT" || (over && !m.status)).length;
+  return done && missed ? { done, total: marks.length } : null;
+}
+
+/** The saved day, as a part day when a shift was missed without anyone marking it. */
+export function settleShiftDay<T extends ShiftDay>(day: T, over: boolean): T {
+  return over && shiftsDone(day, over) ? { ...day, status: "HALF_DAY", computedStatus: "HALF_DAY" } : day;
+}
+
+/** Minutes worked over all shifts, without the break between them. */
+export function shiftMinutes(marks: ShiftMark[]) {
+  return marks.reduce((sum, m) => (m.outAt && m.status !== "ABSENT" ? sum + Math.max(0, minuteOf(m.outAt) - minuteOf(m.inAt || m.startTime)) : sum), 0);
+}
+
+export function parseShiftMarks(raw: string | null | undefined): ShiftMark[] {
+  try {
+    const list = JSON.parse(raw || "[]");
+    return Array.isArray(list) ? list.filter((m) => m && typeof m.shiftId === "string" && typeof m.startTime === "string") : [];
+  } catch {
+    return [];
+  }
 }
 
 /** Start, end and grace that decide Late for a person on a day: their shift, else the school's. */

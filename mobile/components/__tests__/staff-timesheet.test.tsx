@@ -5,6 +5,7 @@ import { ymd } from "../../lib/calendar";
 import { DEFAULT_PAYROLL_RULES } from "../../lib/payroll";
 
 jest.mock("../../lib/mutate", () => ({ act: jest.fn() }));
+jest.mock("../date-field", () => ({ TimePicker: () => null }));
 jest.mock("@expo/vector-icons/Ionicons", () => {
   return function MockIonicon() {
     return null;
@@ -52,5 +53,22 @@ describe("StaffTimesheet out time", () => {
     fireEvent.press(screen.getByText("Save times"));
     expect(await screen.findByText("Out time must be after In time.")).toBeTruthy();
     expect(mockAct).not.toHaveBeenCalled();
+  });
+
+  it("edits an In and Out for each of two shifts", async () => {
+    mockAct.mockResolvedValue({ ok: true } as never);
+    const part = (shiftId: string, name: string, startTime: string, endTime: string) => ({ shiftId, name, startTime, endTime, graceMinutes: 10 });
+    const person = { kind: "teacher", id: "t1", name: "Tara Teacher", days: [], shifts: [{ from: "2020-01-01", ...part("m", "Morning", "07:30", "08:30"), more: [part("d", "Day", "10:00", "13:00")] }] };
+    await render(<StaffTimesheet staff={[person] as never} calendar={everyDay} rules={DEFAULT_PAYROLL_RULES} token="t" canEdit onBack={jest.fn()} onSaved={jest.fn()} />);
+    await fireEvent.press(screen.getByLabelText("Edit Tara Teacher in times"));
+    await fireEvent.changeText(screen.getByLabelText("Morning in time"), "07:35");
+    await fireEvent.changeText(screen.getByLabelText("Day in time"), "10.20");
+    expect(screen.getByText("Late · 20 min")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Save times"));
+    await waitFor(() => expect(mockAct).toHaveBeenCalled());
+    expect((mockAct.mock.calls[0][2] as { rows: { shifts: unknown[] }[] }).rows[0].shifts).toEqual([
+      { shiftId: "m", status: "PRESENT", inAt: "07:35", outAt: "", seenInAt: "" },
+      { shiftId: "d", status: "PRESENT", inAt: "10:20", outAt: "", seenInAt: "" },
+    ]);
   });
 });

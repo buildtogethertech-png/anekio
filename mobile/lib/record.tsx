@@ -1,4 +1,4 @@
-import type { ShiftSpan } from "./payroll";
+import type { ShiftMark, ShiftPart, ShiftSpan } from "./payroll";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { StaffAttendanceSetup } from "./attendance-geo";
 import { api } from "./api";
@@ -693,6 +693,8 @@ export type RecordPayload = {
       inVia?: string;
       outVia?: string;
       outLog?: { at: string; via: string }[];
+      /** Two-shift days: how each shift went. */
+      shiftMarks?: ShiftMark[];
       /** GPS accuracy (m) of a check in / out by location; worse than ±50 m means a rough reading. */
       inAcc?: number | null;
       outAcc?: number | null;
@@ -717,11 +719,11 @@ export type RecordPayload = {
     name: string;
     employeeId: string;
     /** outLog: every out of the day, oldest first (outAt is the last). */
-    today?: { date: string; marked: boolean; status?: string; inAt?: string; outAt?: string; outLog?: { at: string; via: string }[] };
+    today?: { date: string; marked: boolean; status?: string; inAt?: string; outAt?: string; outLog?: { at: string; via: string }[]; shiftMarks?: ShiftMark[] };
     /** How the school takes staff attendance (QR, location). */
     attendanceSetup?: StaffAttendanceSetup;
     /** Their shift today, or null on school time. */
-    shift?: ShiftSpan | null;
+    shift?: ShiftPart | null;
   } | null;
   /** Settings → Staff shifts. */
   staffShifts?: { id: string; name: string; startTime: string; endTime: string; graceMinutes: number }[];

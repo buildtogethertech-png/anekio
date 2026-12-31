@@ -1459,6 +1459,8 @@ model StaffShiftAssignment {
   startTime     String      @default("")
   endTime       String      @default("")
   graceMinutes  Int         @default(0)
+  /// Their other shifts on the same days: [{shiftId,startTime,endTime,graceMinutes}]. Empty = one shift.
+  moreJson      String      @default("")
   createdAt     DateTime    @default(now())
 
   @@unique([personKey, effectiveFrom])
@@ -1579,6 +1581,8 @@ model StaffDay {
   geoJson        String            @default("")
   /// Every out of the day, oldest first: [{"at":"13:00","via":"location"}, …]. outAt is the last one.
   outLogJson     String            @default("")
+  /// Two-shift days: each shift's own mark and in / out. Empty = one shift or school time.
+  shiftMarksJson String            @default("")
 
   @@unique([teacherId, date])
   @@unique([staffId, date])

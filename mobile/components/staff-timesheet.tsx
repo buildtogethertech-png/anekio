@@ -2,7 +2,8 @@ import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { closedReason, weekdayOfYmd, ymd, type SchoolCalendar } from "../lib/calendar";
-import { classifyFromIn, daysInMonth, liveMarkFromIn, monthTitle, normalizeHHmm, shiftMonth, timingOn, type PayrollRules } from "../lib/payroll";
+import { classifyFromIn, daysInMonth, liveMarkFromIn, monthTitle, normalizeHHmm, shiftMarksFor, shiftMonth, shiftsOn, timingOn, type PayrollRules, type ShiftMark } from "../lib/payroll";
+import { prettyTimeRange } from "./exam-time-field";
 import type { RecordPayload } from "../lib/record";
 import { act } from "../lib/mutate";
 import { Button, Field, Input, Modal, Toast, useToast } from "./ui";
@@ -42,7 +43,12 @@ function cellFor(day: DayRow | undefined, future: boolean, off: string, rules: P
   if (off) return { text: "Off", tone: "off" as const };
   if (future) return { text: "—", tone: "muted" as const };
   const inAt = overlayInAt || day?.inAt || "";
-  if (inAt) {
+  // Two shifts: the saved result of the whole day, not the first in time alone.
+  if (day?.shiftMarks?.length && (day.status || "").toUpperCase() !== "ABSENT") {
+    const st = (day.status || "").toUpperCase();
+    if (st === "HALF_DAY") return { text: "Half", out: inAt, tone: "late" as const };
+    if (inAt && st !== "LEAVE") return { text: inAt, out: day.outAt || "", tone: st === "LATE" ? ("late" as const) : ("ok" as const) };
+  } else if (inAt) {
     const status = liveMarkFromIn(day?.status || "PRESENT", inAt, rules.startTime, rules.graceMinutes);
     return { text: inAt, out: day?.outAt || "", tone: status === "LATE" ? ("late" as const) : ("ok" as const) };
   }
@@ -116,7 +122,7 @@ export function StaffTimesheet({
   // Teachers first, then office / lab / support staff; each group by name.
   const people = useMemo(() => [...staff].sort((a, b) => Number(a.kind !== "teacher") - Number(b.kind !== "teacher") || a.name.localeCompare(b.name)), [staff]);
   const [month, setMonth] = useState(today.slice(0, 7));
-  const [edit, setEdit] = useState<{ person: Person; date: string; inAt: string; outAt: string; seenInAt: string } | null>(null);
+  const [edit, setEdit] = useState<{ person: Person; date: string; inAt: string; outAt: string; seenInAt: string; shifts: (ShiftMark & { seenInAt: string })[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const dates = useMemo(() => daysInMonth(month), [month]);
   const { width: screenW } = useWindowDimensions();
@@ -146,13 +152,44 @@ export function StaffTimesheet({
     }
     const byDate = new Map((person.days ?? []).map((d) => [dateKey(d.date), d]));
     const overlayInAt = overlayDate === today ? overlayTimes?.[`${person.kind}:${person.id}`] : undefined;
+    const parts = shiftsOn(person.shifts, today);
     setEdit({
       person,
+      shifts: parts.length > 1 ? shiftMarksFor(parts, byDate.get(today)).map((m) => ({ ...m, seenInAt: m.inAt })) : [],
       date: today,
       inAt: overlayInAt || byDate.get(today)?.inAt || "",
       outAt: byDate.get(today)?.outAt || "",
       seenInAt: byDate.get(today)?.inAt || "",
     });
+  }
+
+  /** Someone with two shifts: an In and Out for each. A shift left empty keeps the mark it has. */
+  async function saveShifts() {
+    if (!edit || busy) return;
+    const shifts: { shiftId: string; status: string; inAt: string; outAt: string; seenInAt: string }[] = [];
+    for (const m of edit.shifts) {
+      const inAt = normalizeHHmm(m.inAt.replace(".", ":"));
+      const outAt = normalizeHHmm(m.outAt.replace(".", ":"));
+      if ((m.inAt.trim() && !inAt) || (m.outAt.trim() && !outAt)) return toast.show(`${m.name}: use HH:mm, for example 08:15.`);
+      if (inAt && outAt && outAt <= inAt) return toast.show(`${m.name}: Out time must be after In time.`);
+      if (inAt) shifts.push({ shiftId: m.shiftId, status: "PRESENT", inAt, outAt, seenInAt: m.seenInAt });
+      else if (m.seenInAt) shifts.push({ shiftId: m.shiftId, status: "ABSENT", inAt: "", outAt: "", seenInAt: m.seenInAt });
+    }
+    if (!shifts.length) return toast.show("Enter an In time for at least one shift.");
+    setBusy(true);
+    try {
+      await act(token, "markStaffAttendance", {
+        date: today,
+        rows: [{ kind: edit.person.kind || "teacher", id: edit.person.id, status: "PRESENT", seenInAt: edit.seenInAt, shifts }],
+      });
+      toast.show("In and Out times saved.");
+      setEdit(null);
+      await onSaved();
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : "Could not save.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function saveIn(clear = false) {
@@ -343,10 +380,12 @@ export function StaffTimesheet({
             <Button variant="ghost" onPress={() => setEdit(null)}>
               Cancel
             </Button>
-            <Button variant="ghost" onPress={() => void saveIn(true)} disabled={busy}>
-              Clear In
-            </Button>
-            <Button onPress={() => void saveIn()} disabled={busy}>
+            {edit?.shifts.length ? null : (
+              <Button variant="ghost" onPress={() => void saveIn(true)} disabled={busy}>
+                Clear In
+              </Button>
+            )}
+            <Button onPress={() => void (edit?.shifts.length ? saveShifts() : saveIn())} disabled={busy}>
               {busy ? "Saving…" : "Save times"}
             </Button>
           </View>
@@ -354,6 +393,38 @@ export function StaffTimesheet({
       >
         <View className="gap-3">
           <Text className="text-sm text-ink-700">Today’s In and Out time. This is saved to the register.</Text>
+          {edit?.shifts.map((m, i) => {
+            const hit = classifyFromIn(normalizeHHmm(m.inAt.replace(".", ":")), m.startTime, m.graceMinutes);
+            const set = (patch: Partial<ShiftMark>) =>
+              setEdit((cur) => (cur ? { ...cur, shifts: cur.shifts.map((s, n) => (n === i ? { ...s, ...patch } : s)) } : cur));
+            return (
+              <View key={m.shiftId} className="gap-1.5 border-t border-ink-100 pt-3">
+                <Text className="text-[14px] font-semibold text-ink-900">
+                  {m.name}
+                  <Text className="font-normal text-ink-500">{` · ${prettyTimeRange(m.startTime, m.endTime)}`}</Text>
+                </Text>
+                <View className="flex-row gap-3">
+                  <View className="min-w-0 flex-1">
+                    <Field label="In">
+                      <Input value={m.inAt} onChangeText={(inAt) => set({ inAt })} placeholder={m.startTime} autoCapitalize="none" autoCorrect={false} accessibilityLabel={`${m.name} in time`} />
+                    </Field>
+                  </View>
+                  <View className="min-w-0 flex-1">
+                    <Field label="Out">
+                      <Input value={m.outAt} onChangeText={(outAt) => set({ outAt })} placeholder={m.endTime} autoCapitalize="none" autoCorrect={false} accessibilityLabel={`${m.name} out time`} />
+                    </Field>
+                  </View>
+                </View>
+                {hit ? (
+                  <Text className={`text-[13px] font-semibold ${hit.status === "LATE" ? "text-amber-800" : "text-emerald-700"}`}>
+                    {hit.status === "LATE" ? `Late · ${hit.minutesLate} min` : "Present"}
+                  </Text>
+                ) : null}
+              </View>
+            );
+          })}
+          {edit?.shifts.length ? null : (
+          <>
           <Field label="In time">
             <Input
               value={edit?.inAt || ""}
@@ -380,6 +451,8 @@ export function StaffTimesheet({
             </Text>
           ) : (
             <Text className="text-sm text-ink-500">Empty In marks them absent today.</Text>
+          )}
+          </>
           )}
         </View>
       </Modal>

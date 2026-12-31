@@ -29,8 +29,22 @@ import { normalizeMobile, requireMobile } from "./phone";
 import { prisma } from "./prisma";
 import { roleIdBySlug, slugFromName } from "./roles";
 import { closedReason, paperDates, parseHolidayText, snapToSchoolDay, type PaperCadence } from "./calendar";
-import { classifyFromIn, normalizeHHmm, parsePayrollRules, personKey, shiftOn, type PayrollRules } from "./payroll";
-import { loadShiftSpans, rulesOn } from "./staff-shifts";
+import {
+  classifyFromIn,
+  minutesLate as lateMinutes,
+  normalizeHHmm,
+  parsePayrollRules,
+  parseShiftMarks,
+  settleShiftDay,
+  personKey,
+  shiftMinutes,
+  shiftOn,
+  shiftsOn,
+  tapShift,
+  type PayrollRules,
+  type ShiftMark,
+} from "./payroll";
+import { loadShiftSpans, rulesOn, savedShiftMarks, shiftDayData } from "./staff-shifts";
 import { hasLiveSalaryPayments } from "./salary-payments";
 import { loadSchoolCalendar } from "./leave";
 import { cleanActivity } from "./timetable-activity";
@@ -1524,6 +1538,7 @@ async function writeStaffDayOnStamp(
     outVia?: string;
     geoJson?: string;
     outLogJson?: string;
+    shiftMarksJson?: string;
   }
 ) {
   const instant = staffDayInstant(stamp);
@@ -1568,6 +1583,41 @@ async function syncTeacherDayFromStaffMark(authorId: string, kind: "teacher" | "
   }
 }
 
+type OfficeShiftRow = { shiftId: string; status: string; inAt?: string; outAt?: string; seenInAt?: string };
+
+/** The office's marks put on each shift of a two-shift day. Returns the day unchanged where staff checked in themselves meanwhile. */
+function officeShiftMarks(
+  before: ShiftMark[],
+  row: { status: AttendanceStatus; inAt?: string; outAt?: string; seenInAt?: string; shifts?: OfficeShiftRow[] },
+  savedOut: string
+) {
+  if (Array.isArray(row.shifts)) {
+    return before.map((mark) => {
+      const next = row.shifts!.find((s) => s.shiftId === mark.shiftId);
+      if (!next || (mark.inAt && mark.via && (next.seenInAt ?? "") !== mark.inAt)) return mark;
+      if (next.status === "ABSENT") return { ...mark, status: "ABSENT" as const, inAt: "", outAt: "", via: undefined };
+      const inAt = normalizeHHmm(next.inAt || "") || mark.inAt;
+      const outAt = next.outAt === undefined ? mark.outAt : normalizeHHmm(next.outAt);
+      const status = classifyFromIn(inAt, mark.startTime, mark.graceMinutes)?.status ?? (next.status === "LATE" ? ("LATE" as const) : ("PRESENT" as const));
+      return { ...mark, status, inAt, outAt };
+    });
+  }
+  // An app that only knows one mark for the day.
+  const seen = before.find((m) => m.inAt);
+  if (seen?.via && (row.seenInAt ?? "") !== seen.inAt) return before;
+  if (row.status === "ABSENT") return before.map((m) => ({ ...m, status: "ABSENT" as const, inAt: "", outAt: "", via: undefined }));
+  const inAt = normalizeHHmm(row.inAt || "");
+  const outAt = normalizeHHmm(row.outAt || "");
+  let marks = before;
+  if (inAt && inAt !== seen?.inAt) {
+    if (seen) marks = before.map((m) => (m === seen ? { ...m, inAt, status: classifyFromIn(inAt, m.startTime, m.graceMinutes)?.status ?? "PRESENT" } : m));
+    else marks = tapShift(before.map((m) => ({ ...m, status: "" as const, outAt: "" })), inAt).marks;
+  } else if (!inAt && !marks.some((m) => m.status && m.status !== "ABSENT")) {
+    marks = marks.map((m, i) => (i === 0 ? { ...m, status: row.status === "LATE" ? ("LATE" as const) : ("PRESENT" as const) } : m));
+  }
+  return outAt && outAt !== savedOut ? tapShift(marks, outAt, "", true).marks : marks;
+}
+
 export async function markStaffAttendanceCore(
   user: AccessUser,
   input: {
@@ -1581,6 +1631,8 @@ export async function markStaffAttendanceCore(
       clear?: boolean;
       /** The in time the office screen showed when it loaded. Missing on older apps. */
       seenInAt?: string;
+      /** People with two shifts: a mark per shift. Shifts left out stay as they are. */
+      shifts?: OfficeShiftRow[];
     }[];
   }
 ) {
@@ -1610,6 +1662,22 @@ export async function markStaffAttendanceCore(
     let inAt = row.inAt;
     let outAt = row.outAt;
     const existing = await findStaffDayOnStamp(row.kind, row.id, stamp);
+    const parts = shiftsOn(spans.get(personKey(row.kind, row.id)), stamp);
+    if (parts.length > 1 && row.status !== "LEAVE") {
+      const before = savedShiftMarks(parts, existing);
+      const marks = officeShiftMarks(before, row, existing?.outAt || "");
+      const same = JSON.stringify(marks) === JSON.stringify(before);
+      // The office changed a shift's mark: that decides the day again, over an earlier hand correction.
+      const next = shiftDayData(marks, same ? existing : null);
+      await writeStaffDayOnStamp(row.kind, row.id, stamp, {
+        ...next,
+        markedById: user.id,
+        outLogJson: next.outAt && next.outAt !== (existing?.outAt || "") ? withOut(existing?.outLogJson, next.outAt, "office") : existing?.outLogJson || "",
+      });
+      written.push({ kind: row.kind, id: row.id, date: stamp, status: next.status, inAt: next.inAt });
+      await syncTeacherDayFromStaffMark(user.id, row.kind, row.id, stamp, next.status === "ABSENT" || next.status === "LEAVE");
+      continue;
+    }
     if (existing?.inAt && existing.inVia && (row.seenInAt ?? "") !== existing.inAt) {
       // They checked in themselves (location / beacon / QR) after this screen loaded: keep it.
       written.push({ kind: row.kind, id: row.id, date: stamp, status: existing.status, inAt: existing.inAt });
@@ -1634,6 +1702,7 @@ export async function markStaffAttendanceCore(
         : existing?.outLogJson || "";
     await writeStaffDayOnStamp(row.kind, row.id, stamp, {
       outLogJson,
+      shiftMarksJson: "",
       status: next.status,
       markedById: user.id,
       inAt: next.inAt,
@@ -1746,6 +1815,24 @@ async function stampStaffInOut(
   const inAt = currentSchoolTime();
   const existing = await findStaffDayOnStamp(person.kind, person.id, stamp);
   const who = { kind: person.kind, id: person.id, name: person.name, employeeId: person.employeeId };
+  const spans = await loadShiftSpans([personKey(person.kind, person.id)]);
+  const parts = shiftsOn(spans.get(personKey(person.kind, person.id)), stamp);
+  if (parts.length > 1) {
+    const { kind, index, marks } = tapShift(savedShiftMarks(parts, existing), inAt, via);
+    const next = shiftDayData(marks, existing);
+    const isOut = kind === "out";
+    const firstIn = !isOut && !existing?.inAt;
+    await writeStaffDayOnStamp(person.kind, person.id, stamp, {
+      ...next,
+      markedById: isOut ? existing?.markedById || markerId : markerId,
+      ...(isOut ? { outVia: via, outLogJson: withOut(existing?.outLogJson, inAt, via) } : { outVia: "" }),
+      ...(firstIn ? { inVia: via, remark, outLogJson: "" } : {}),
+      ...(isOut || firstIn ? { geoJson: mergeGeo(firstIn ? "" : existing?.geoJson, isOut ? "out" : "in", fix) } : {}),
+    });
+    if (!isOut) await syncTeacherDayFromStaffMark(markerId, person.kind, person.id, stamp, false);
+    const mark = marks[index];
+    return { person: who, date: stamp, status: mark.status, inAt: mark.inAt || mark.startTime, outAt: isOut ? inAt : "", checkedOut: isOut, shift: mark.name };
+  }
   if (existing && staffAttendanceInMark(existing)) {
     // Already in: any later mark is an out (no minimum gap). The last one of the day wins; entry never changes.
     await writeStaffDayOnStamp(person.kind, person.id, stamp, {
@@ -1762,7 +1849,6 @@ async function stampStaffInOut(
     return { person: who, date: stamp, status: existing.status, inAt: existing.inAt, outAt: inAt, checkedOut: true };
   }
   const preservedInAt = earliestStaffInAt(existing?.inAt, inAt) || inAt;
-  const spans = await loadShiftSpans([personKey(person.kind, person.id)]);
   const next = classifyStaffDay("PRESENT", preservedInAt, "", rulesOn(rules, spans, person, stamp));
   await writeStaffDayOnStamp(person.kind, person.id, stamp, {
     status: next.status,
@@ -1776,6 +1862,7 @@ async function stampStaffInOut(
     outVia: "",
     geoJson: mergeGeo("", "in", fix),
     outLogJson: "",
+    shiftMarksJson: "",
   });
   await syncTeacherDayFromStaffMark(markerId, person.kind, person.id, stamp, false);
   return { person: who, date: stamp, status: next.status, inAt: next.inAt, outAt: "", checkedOut: false };
@@ -1877,9 +1964,10 @@ export async function myAttendanceMonthCore(user: AccessUser, input: { month?: s
     const inAt = row?.inAt || "";
     const outAt = row?.outAt || "";
     const late = row && (row.status === "LATE" || row.computedStatus === "LATE") ? minutesLate(inAt, row.startTimeUsed || "") : 0;
+    const marks = parseShiftMarks(row?.shiftMarksJson);
     const remark = row?.remark || "";
     const early = remark.startsWith("Left early") ? remark.split("·").slice(1).join("·").trim() : "";
-    const status: Day["status"] = row ? (row.status as Day["status"]) : leave ? "LEAVE" : "NONE";
+    const status: Day["status"] = row ? (settleShiftDay({ status: row.status, computedStatus: row.computedStatus, shiftMarks: marks }, date < today).status as Day["status"]) : leave ? "LEAVE" : "NONE";
     days.push({
       date,
       status,
@@ -1887,8 +1975,8 @@ export async function myAttendanceMonthCore(user: AccessUser, input: { month?: s
       outAt,
       inVia: row?.inVia || "",
       outVia: row?.outVia || "",
-      minutes: span(inAt, outAt),
-      lateMin: late,
+      minutes: marks.length ? shiftMinutes(marks) : span(inAt, outAt),
+      lateMin: marks.length ? marks.reduce((sum, m) => sum + (m.status === "LATE" ? lateMinutes(m.inAt, m.startTime) : 0), 0) : late,
       early,
       note: status === "LEAVE" ? leave?.type.name || "Leave" : early || remark.startsWith("Marked by") ? "" : remark,
       outs: parseOutLog(row?.outLogJson),
@@ -2036,7 +2124,11 @@ export async function correctStaffAttendanceCore(
     throw new Error("Salary payments are recorded for this month. Cancel them before changing attendance.");
   }
   const existing = await findStaffDayOnStamp(input.kind, input.id, stamp);
-  const fromStatus = existing?.status || "";
+  const shiftMarks = parseShiftMarks(existing?.shiftMarksJson);
+  const settled = existing && settleShiftDay({ status: existing.status, computedStatus: existing.computedStatus, shiftMarks }, stamp < staffDayYmd(new Date()));
+  const fromStatus = (settled?.status || "") as AttendanceStatus | "";
+  // The office says they did the whole day: shifts nobody marked count as worked.
+  const wholeDay = Boolean(existing && fromStatus !== existing.status && (status === "PRESENT" || status === "LATE"));
   if (fromStatus && fromStatus !== status && !reason) {
     throw new Error("Add a reason for this attendance correction.");
   }
@@ -2059,6 +2151,7 @@ export async function correctStaffAttendanceCore(
     inAt: existing?.inAt || "",
     outAt: existing?.outAt || "",
     startTimeUsed: existing?.startTimeUsed || "",
+    ...(wholeDay ? { shiftMarksJson: JSON.stringify(shiftMarks.map((m) => (m.status ? m : { ...m, status: "PRESENT" }))) } : {}),
   });
   if (fromStatus !== status) {
     await syncTeacherDayFromStaffMark(user.id, input.kind, input.id, stamp, status === "ABSENT" || status === "LEAVE");

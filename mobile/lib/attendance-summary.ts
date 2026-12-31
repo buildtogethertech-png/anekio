@@ -38,7 +38,7 @@ export type AttendanceLetter = "P" | "A" | "L" | "";
 
 export type AttendanceDot = {
   date: string;
-  letter: AttendanceLetter;
+  letter: AttendanceLetter | "½";
   kind: string;
   weekday: string;
 };

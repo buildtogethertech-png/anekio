@@ -16,9 +16,11 @@ import {
   shiftMonth,
   salaryBasisLabel,
   salaryPayState,
+  shiftsDone,
   summarizePayroll,
   type PayrollMark,
   type PayrollRules,
+  type ShiftsDone,
   salaryForMonth,
 } from "../lib/payroll";
 import { useOptionalRecord, type RecordPayload } from "../lib/record";
@@ -71,16 +73,17 @@ function badgeClass(letter: string) {
   if (letter === "A") return "bg-red-50 text-red-700";
   if (letter === "Lt") return "bg-amber-50 text-amber-800";
   if (letter === "L") return "bg-sky-50 text-sky-800";
-  if (letter === "HD") return "bg-amber-50 text-amber-800";
+  if (letter === "HD" || letter.includes("/")) return "bg-amber-50 text-amber-800";
   if (letter === "H") return "bg-violet-50 text-violet-700";
   return "text-ink-400";
 }
 
 /** What a calendar day is, in words (handles offs, holidays, future and unmarked days). */
-function dayLabel(row: { kind: DayKind; future: boolean; mark: PayrollMark; letter: string }) {
+function dayLabel(row: { kind: DayKind; future: boolean; mark: PayrollMark; letter: string; split?: ShiftsDone | null }) {
   if (row.kind === "weekend") return "Weekly off";
   if (row.kind === "holiday") return "Holiday";
   if (!row.mark) return row.future ? "Upcoming" : "Not marked";
+  if (row.split) return `${row.split.done} of ${row.split.total} shifts`;
   return statusLabel(row.letter);
 }
 
@@ -321,7 +324,9 @@ export function StaffAttendanceDetail({
       const kindDay = dayKind(date, calendar);
       const saved = parseMark(byDate.get(date)?.status);
       const future = date > now;
-      const letter = letterFor(saved, kindDay, future);
+      // Two or more shifts: "3/4" says how many they did, and pay is cut for the rest.
+      const split = saved === "HALF_DAY" && kindDay === "working" ? shiftsDone(byDate.get(date), date < now) : null;
+      const letter = split ? `${split.done}/${split.total}` : letterFor(saved, kindDay, future);
       const holiday = calendar.holidays.find((h) => h.date === date);
       let remarks = "—";
       if (kindDay === "weekend") remarks = "Weekend";
@@ -330,6 +335,10 @@ export function StaffAttendanceDetail({
       else if (byDate.get(date)?.remark && !/^Marked by /.test(byDate.get(date)?.remark || "")) remarks = byDate.get(date)?.remark || "—";
       else if (saved === "LEAVE") remarks = leave.get(date)?.reason || (leave.get(date)?.paid === false ? "Unpaid leave" : "Approved leave");
       else if (saved === "ABSENT") remarks = "Personal absence";
+      else if (split) {
+        const missed = (byDate.get(date)?.shiftMarks ?? []).filter((m) => m.status !== "PRESENT" && m.status !== "LATE").map((m) => m.name || m.startTime);
+        remarks = `Missed ${missed.join(", ")}`;
+      }
       else if (saved === "HALF_DAY") remarks = "Half day";
       else if (saved === "LATE") {
         const inAt = byDate.get(date)?.inAt || "";
@@ -350,6 +359,7 @@ export function StaffAttendanceDetail({
         today: date === now,
         mark: saved,
         letter,
+        split,
         remarks,
         paidLeave: leave.get(date)?.paid !== false,
       };
@@ -358,6 +368,7 @@ export function StaffAttendanceDetail({
 
   const marks = useMemo(() => new Map(rows.filter((r) => r.mark).map((r) => [r.date, r.mark])), [rows]);
   const paidLeave = useMemo(() => new Map(rows.map((r) => [r.date, r.paidLeave])), [rows]);
+  const shiftDays = useMemo(() => new Map(rows.flatMap((r) => (r.split ? [[r.date, r.split] as const] : []))), [rows]);
   const live = useMemo(
     () =>
       summarizePayroll({
@@ -369,8 +380,9 @@ export function StaffAttendanceDetail({
         rules: payrollRules,
         salary: salaryForMonth(person.salaryHistory, month, person.salary ?? 30000),
         otherAdj: run?.otherAdj || 0,
+        shiftDays,
       }),
-    [calendar, dates, marks, now, paidLeave, payrollRules, person.salary, person.salaryHistory, month, run?.otherAdj]
+    [calendar, dates, marks, shiftDays, now, paidLeave, payrollRules, person.salary, person.salaryHistory, month, run?.otherAdj]
   );
   const summary = !run || run.status === "PENDING" ? live : { ...live, attendanceAdj: run.attendanceAdj, finalAmount: run.finalAmount, salary: run.salary, payableDays: run.payableDays, working: run.workingDays, otherAdj: run.otherAdj };
   const weeks = useMemo(() => {
@@ -454,7 +466,7 @@ export function StaffAttendanceDetail({
 
   function exportCsv() {
     const head = ["Date", "Day", "Attendance", "Remarks"];
-    const lines = [head.join(","), ...rows.map((r) => [String(r.n).padStart(2, "0"), r.wd, r.letter, `"${r.remarks.replace(/"/g, '""')}"`].join(","))];
+    const lines = [head.join(","), ...rows.map((r) => [String(r.n).padStart(2, "0"), r.wd, r.split ? dayLabel(r) : r.letter, `"${r.remarks.replace(/"/g, '""')}"`].join(","))];
     lines.push("");
     lines.push(`Payable days,${summary.payableDays}`);
     if (salaryAccess.view) lines.push(`Final payable,${summary.finalAmount}`);
@@ -983,6 +995,7 @@ export function StaffAttendanceDetail({
           <PayRow label="Working Days" value={String(summary.working)} />
           <PayRow label="Payable Days" value={String(summary.payableDays)} />
           {live.sandwichDays ? <PayRow label="Sandwich days (unpaid)" value={`−${live.sandwichDays}`} /> : null}
+          {live.missedShifts ? <PayRow label={`Shifts missed (${live.missedShifts})`} value={`−${live.shiftCutDays} day${live.shiftCutDays === 1 ? "" : "s"}`} /> : null}
           {live.unpaidOffDays ? <PayRow label="Unpaid offs" value={`−${live.unpaidOffDays}`} /> : null}
           {live.lateLeaveDays ? (
             <PayRow
@@ -1145,6 +1158,7 @@ export function StaffAttendanceDetail({
           <PayRow label="Monthly salary" value={inr(summary.salary)} />
           <PayRow label={live.divisor ? `Per day (÷ ${live.divisor} days)` : "Per day"} value={inr(summary.dailySalary, 2)} />
           {live.sandwichDays ? <PayRow label="Sandwich days (unpaid)" value={`−${live.sandwichDays}`} /> : null}
+          {live.missedShifts ? <PayRow label={`Shifts missed (${live.missedShifts})`} value={`−${live.shiftCutDays} day${live.shiftCutDays === 1 ? "" : "s"}`} /> : null}
           {live.unpaidOffDays ? <PayRow label="Unpaid offs" value={`−${live.unpaidOffDays}`} /> : null}
           {live.lateLeaveDays ? (
             <PayRow

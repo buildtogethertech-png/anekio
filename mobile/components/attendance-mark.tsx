@@ -33,7 +33,7 @@ export function AttendanceDots({
               ? "bg-red-300"
               : dot.letter === "A"
               ? "bg-red-600"
-              : dot.kind === "late"
+              : dot.kind === "late" || dot.kind === "half"
                 ? "bg-amber-500"
                 : dot.kind === "leave"
                   ? "bg-sky-600"

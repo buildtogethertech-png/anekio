@@ -338,7 +338,7 @@ describe("StaffBoard leave requests", () => {
     };
     const view = render(<StaffBoard />);
     expect(screen.getByText(/In 08:05 📍 rough ±200 m/)).toBeTruthy();
-    expect(screen.getByText(/In 08:01 📍$/)).toBeTruthy();
+    expect(screen.getByText(/In 08:01 📍 · Out –$/)).toBeTruthy();
     // Desktop shows the same line under the name.
     mockUseWindowDimensions.mockReturnValue({ width: 1200, height: 800, scale: 1, fontScale: 1 });
     view.rerender(<StaffBoard />);

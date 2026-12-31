@@ -1,6 +1,6 @@
 import { fireEvent, render, waitFor } from "@testing-library/react-native";
 import { parsePayrollRules, timingOn } from "../../lib/payroll";
-import { groupByShift, shiftNotStarted, StaffShiftsSettings } from "../staff-shifts";
+import { groupByShift, likelyPm, shiftNotStarted, StaffShiftsSettings } from "../staff-shifts";
 
 const mockAct = jest.fn();
 jest.mock("../../lib/mutate", () => ({ act: (...args: unknown[]) => mockAct(...args) }));
@@ -42,5 +42,31 @@ describe("staff shifts", () => {
     await fireEvent.press(view.getByLabelText("Tara"));
     await fireEvent.press(view.getByText("Add 1 person"));
     await waitFor(() => expect(mockAct).toHaveBeenLastCalledWith("t", "assignStaffShift", expect.objectContaining({ shiftId: "new", people: [{ kind: "teacher", id: "t" }] })));
+  });
+
+  const day = { shiftId: "d", name: "Day", startTime: "10:00", endTime: "13:00", graceMinutes: 10 };
+  const both = { ...guard, shifts: [{ ...evening, more: [day] }] };
+
+  it("lists a person with two shifts under both, by start time", () => {
+    expect(groupByShift([tara, both], "2026-11-04", rules).map((g) => [g.title, g.members.length])).toEqual([["Day", 1], ["Evening", 1], ["School time", 1]]);
+    const noon = new Date(2026, 10, 4, 12, 0);
+    expect([shiftNotStarted(both, "2026-11-04", noon, "d"), shiftNotStarted(both, "2026-11-04", noon, "e")]).toEqual([false, true]);
+  });
+
+  it("spots AM picked for PM", () => {
+    expect([likelyPm("02:00", "16:00"), likelyPm("06:00", "20:00"), likelyPm("07:00", "13:00"), likelyPm("08:00", "20:00")]).toEqual(["14:00", "18:00", "", ""]);
+  });
+
+  it("asks whether to do both shifts or move", async () => {
+    mockAct.mockReset().mockResolvedValue({ count: 1 });
+    const now = { ...guard, shifts: [{ ...evening, from: "2020-01-01" }] };
+    const view = await render(<StaffShiftsSettings token="t" shifts={[{ id: "d", ...day }]} staff={[now, tara]} rules={rules} canEdit onSaved={jest.fn().mockResolvedValue(undefined)} />);
+    await fireEvent.press(view.getByText("Add staff"));
+    await fireEvent.press(view.getByLabelText("Tara"));
+    expect(view.queryByText("Do both shifts")).toBeNull();
+    await fireEvent.press(view.getByLabelText("Ramesh"));
+    expect(view.getByText("Ramesh is already in Evening.")).toBeTruthy();
+    await fireEvent.press(view.getByText("Add 2 people"));
+    await waitFor(() => expect(mockAct).toHaveBeenLastCalledWith("t", "assignStaffShift", expect.objectContaining({ shiftId: "d", keep: true })));
   });
 });

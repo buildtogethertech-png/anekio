@@ -1,6 +1,6 @@
 import { prettyTime } from "./exam-time-field";
 import { groupByShift, shiftNotStarted } from "./staff-shifts";
-import { shiftOn, timingOn } from "../lib/payroll";
+import { dayOfShifts, shiftMarksFor, shiftOn, shiftsOn, timingOn } from "../lib/payroll";
 import { AdmissionNoField, type AdmissionNoDraft } from "./admission-number";
 import { createElement, useMemo, useState, useEffect, useRef } from "react";
 import { SetPasswordModal } from "./set-password-modal";
@@ -5739,13 +5739,29 @@ export function StaffBoard() {
     if (!pendingLeave.length) setLeaveOpen(false);
   }, [pendingLeave.length]);
 
-  function statusOf(p: (typeof staff)[number]) {
+  /** People with two shifts are marked per shift: each shift's saved mark with this screen's unsaved taps on top. */
+  function shiftMarksOf(p: (typeof staff)[number]) {
+    const parts = shiftsOn(p.shifts, date);
+    if (parts.length < 2) return [];
+    return shiftMarksFor(parts, dayOn(p.days, date)).map((m) => {
+      const local = marksRef.current[`${p.kind}:${p.id}@${m.shiftId}`];
+      return { ...m, status: (local || m.status) as typeof m.status, touched: Boolean(local) };
+    });
+  }
+
+  function statusOf(p: (typeof staff)[number], shiftId = "") {
     const key = `${p.kind}:${p.id}`;
     const hit = dayOn(p.days, date);
     const onLeave = (p.leaveDays ?? []).some((d) => dayKey(d.date) === date);
     const saved = (hit?.status || "").toUpperCase();
     const local = String(marksRef.current[key] ?? marks[key] ?? "").toUpperCase();
     if (saved === "LEAVE" || onLeave || (date === today && (p.today || "").toUpperCase() === "LEAVE")) return "LEAVE";
+    const shiftMarks = shiftMarksOf(p);
+    if (shiftMarks.length) {
+      if (shiftId) return shiftMarks.find((m) => m.shiftId === shiftId)?.status || (locked ? "" : "ABSENT");
+      const touched = shiftMarks.some((m) => m.touched);
+      return (!touched && saved) || dayOfShifts(shiftMarks)?.status || (locked ? "" : "ABSENT");
+    }
     if (local === "PRESENT" || local === "ABSENT" || local === "LATE") return local;
     if (saved === "PRESENT" || saved === "ABSENT" || saved === "LATE") return saved;
     // Staff not marked yet start as Absent: Present has to be marked (or scanned).
@@ -5754,10 +5770,13 @@ export function StaffBoard() {
   }
 
   function arrivalOf(p: (typeof staff)[number]) {
-    return statusOf(p).toUpperCase();
+    // Half day = came for one of two shifts: counted with those who came.
+    const st = statusOf(p).toUpperCase();
+    return st === "HALF_DAY" ? "PRESENT" : st;
   }
 
-  function timesOf(p: (typeof staff)[number]) {
+  function timesOf(p: (typeof staff)[number], shiftId = "") {
+    if (shiftId) return shiftMarksOf(p).find((m) => m.shiftId === shiftId)?.inAt || "";
     const key = `${p.kind}:${p.id}`;
     const local = timesRef.current[key];
     if (local !== undefined) return local;
@@ -5774,7 +5793,7 @@ export function StaffBoard() {
     }
     try {
       // Someone whose shift has not begun and who has no mark is not absent yet: leave them for later.
-      const due = staff.filter((p) => isMarked(p) || statusOf(p) === "LEAVE" || !shiftNotStarted(p, date));
+      const due = staff.filter((p) => isMarked(p) || statusOf(p) === "LEAVE" || !shiftNotStarted(p, date) || shiftMarksOf(p).some((m) => m.status));
       if (!due.length) {
         toast.show("No shift has started yet.");
         return;
@@ -5785,6 +5804,22 @@ export function StaffBoard() {
         const seenInAt = hit?.inAt || "";
         if (status === "LEAVE") {
           return { kind: p.kind || "staff", id: p.id, status: "LEAVE" as const, inAt: "", outAt: "", seenInAt };
+        }
+        const shiftMarks = shiftMarksOf(p);
+        if (shiftMarks.length) {
+          const savedMarks = shiftMarksFor(shiftsOn(p.shifts, date), hit);
+          return {
+            kind: p.kind || "staff",
+            id: p.id,
+            status: "PRESENT" as const,
+            inAt: hit?.inAt || "",
+            outAt: hit?.outAt || "",
+            seenInAt,
+            // A shift that has not begun and has no mark is left for later.
+            shifts: shiftMarks
+              .filter((m) => m.status || !shiftNotStarted(p, date, new Date(), m.shiftId))
+              .map((m) => ({ shiftId: m.shiftId, status: m.status || "ABSENT", seenInAt: savedMarks.find((s) => s.shiftId === m.shiftId)?.inAt || "" })),
+          };
         }
         const inAt = status === "ABSENT" ? "" : timesOf(p) || "";
         return {
@@ -5912,11 +5947,19 @@ export function StaffBoard() {
   const no = staff.filter((p) => arrivalOf(p) === "ABSENT").length;
   const onLeave = staff.filter((p) => arrivalOf(p) === "LEAVE").length;
   const needle = q.trim().toLowerCase();
-  const isMarked = (p: (typeof staff)[number]) => {
+  const isMarked = (p: (typeof staff)[number], shiftId = "") => {
     const key = `${p.kind}:${p.id}`;
+    const shiftMarks = shiftMarksOf(p);
+    if (shiftMarks.length && !(dayOn(p.days, date)?.status === "LEAVE")) {
+      if (shiftId) return Boolean(shiftMarks.find((m) => m.shiftId === shiftId)?.status);
+      // Marked = every shift that has begun has a mark.
+      return shiftMarks.some((m) => m.status) && shiftMarks.every((m) => m.status || shiftNotStarted(p, date, new Date(), m.shiftId));
+    }
     return Boolean(dayOn(p.days, date)?.status || marksRef.current[key] || marks[key]);
   };
   const unmarked = locked ? 0 : staff.filter((p) => arrivalOf(p) !== "LEAVE" && !isMarked(p)).length;
+  // Nobody has marked them, so the list shows A but they are not counted absent.
+  const blank = locked ? 0 : staff.filter((p) => arrivalOf(p) === "ABSENT" && !isMarked(p)).length;
   const leaveAsked = new Set(pendingWaiting.map((r) => r.subjectId));
   // First day the school marked staff attendance in the app; empty days before it aren't "absent".
   const staffStarted = staff.reduce((min, p) => (p.days ?? []).reduce((m, d) => (dayKey(d.date) && dayKey(d.date) < m ? dayKey(d.date) : m), min), "9999-12-31");
@@ -6351,7 +6394,7 @@ export function StaffBoard() {
                         ["UNMARKED", `${unmarked} not marked`, "#475569", "#F1F5F9", unmarked > 0],
                         ["PRESENT", `${yes} in`, "#047857", "#ECFDF5", true],
                         ["LATE", `${late} late`, "#b45309", "#FFFBEB", late > 0],
-                        ["ABSENT", `${Math.max(0, no - unmarked)} absent`, "#b91c1c", "#FEF2F2", no - unmarked > 0],
+                        ["ABSENT", `${Math.max(0, no - blank)} absent`, "#b91c1c", "#FEF2F2", no - blank > 0],
                         ["LEAVE", `${onLeave} on leave`, "#0369a1", "#F0F9FF", onLeave > 0],
                       ] as const
                     ).filter(([, , , , on]) => on)
@@ -6494,7 +6537,7 @@ export function StaffBoard() {
                 [
                   ["PRESENT", `${yes} present`, "#047857", "#ECFDF5", true],
                   ["LATE", `${late} late`, "#b45309", "#FFFBEB", late > 0],
-                  ["ABSENT", `${Math.max(0, no - unmarked)} absent`, "#b91c1c", "#FEF2F2", true],
+                  ["ABSENT", `${Math.max(0, no - blank)} absent`, "#b91c1c", "#FEF2F2", true],
                   ["LEAVE", `${onLeave} on leave`, "#0369a1", "#F0F9FF", onLeave > 0],
                   ["UNMARKED", `${unmarked} not marked`, "#475569", "#F1F5F9", unmarked > 0],
                 ] as const
@@ -6530,15 +6573,23 @@ export function StaffBoard() {
           </View>
         ) : (
           shiftGroups.flatMap((group) => group.members.map((p, index) => {
-            const own = statusOf(p).toUpperCase();
+            // In two shifts: this row is about one of them.
+            const twoShifts = shiftsOn(p.shifts, date).length > 1;
+            const shiftId = twoShifts ? group.shiftId : "";
+            const own = statusOf(p, shiftId).toUpperCase();
+            const notBegun = shiftNotStarted(p, date, new Date(), shiftId || undefined);
             // Shift not begun and no mark yet: show nothing instead of a red A.
-            const st = own === "ABSENT" && !isMarked(p) && shiftNotStarted(p, date) ? "" : own;
-            const overlay = locked ? undefined : st || undefined;
+            const st = own === "ABSENT" && !isMarked(p, shiftId) && notBegun ? "" : own;
+            const daySt = twoShifts ? (isMarked(p) || !shiftNotStarted(p, date) ? statusOf(p).toUpperCase() : "") : st;
+            const overlay = locked ? undefined : daySt || undefined;
             const onLeave = new Set((p.leaveDays ?? []).map((d) => dayKey(d.date)));
             const joined = String(p.joinedOn || "").slice(0, 10);
             // A past working day nobody marked is absent for staff: show a light "A".
+            const halfDays = new Set((p.days ?? []).filter((d) => d.status === "HALF_DAY").map((d) => dayKey(d.date)));
             const dots = lastAttendanceDots(p.days ?? [], date, overlay, 7, calendar).map((d) =>
-              d.date && !d.letter && !d.kind && d.date < today && d.date >= staffStarted && !onLeave.has(d.date) && !(joined && d.date < joined)
+              !d.letter && halfDays.has(d.date)
+                ? { ...d, letter: "½" as const, kind: "half" }
+                : d.date && !d.letter && !d.kind && d.date < today && d.date >= staffStarted && !onLeave.has(d.date) && !(joined && d.date < joined)
                 ? { ...d, letter: "A" as const, kind: "unmarked" }
                 : d
             );
@@ -6552,7 +6603,7 @@ export function StaffBoard() {
                     status={st}
                     disabled={locked || !canMark}
                     onChange={(status) => {
-                      const key = `${p.kind}:${p.id}`;
+                      const key = `${p.kind}:${p.id}${shiftId ? `@${shiftId}` : ""}`;
                       marksRef.current = { ...marksRef.current, [key]: status };
                       setMarks((m) => ({ ...m, [key]: status }));
                     }}
@@ -6560,19 +6611,24 @@ export function StaffBoard() {
                 )}
               </View>
             );
-            // " · In 08:05 📍 rough ±200 m · Out 14:00", shared by the phone and desktop rows.
+            // "In 08:05 📍 rough ±200 m · Out 14:00", shared by the phone and desktop rows. "Out –" = not checked out.
             const timesLine = (() => {
-              const inAt = timesOf(p);
+              const inAt = timesOf(p, shiftId);
               if (st === "LEAVE") return null;
-              const day = inAt ? dayOn(p.days, date) : undefined;
+              const shiftMark = shiftId ? shiftMarksOf(p).find((m) => m.shiftId === shiftId) : undefined;
+              const day: { outAt?: string; inVia?: string; outVia?: string; inAcc?: number | null; outAcc?: number | null } | undefined = !inAt
+                ? undefined
+                : shiftMark
+                  ? { outAt: shiftMark.outAt, inVia: shiftMark.via }
+                  : dayOn(p.days, date);
               const outAt = day?.outAt || "";
               // Marked by location: a pin, and "rough ±N m" when the phone had no GPS lock (accepted, but not GPS-confirmed).
               const pin = (via?: string, acc?: number | null) =>
                 via !== "location" ? "" : acc != null && acc > GEO_MAX_ACCURACY_M ? ` 📍 rough ±${acc} m` : " 📍";
-              if (inAt) return <Text className={st === "LATE" ? "text-amber-700" : "text-emerald-700"}>{` · ${st === "LATE" ? "Late, in" : "In"} ${inAt}${pin(day?.inVia, day?.inAcc)}${outAt ? ` · Out ${outAt}${pin(day?.outVia, day?.outAcc)}` : ""}`}</Text>;
-              if (!locked && !isMarked(p)) {
-                const begins = shiftNotStarted(p, date) ? timingOn(p.shifts, date, payrollRules).startTime : "";
-                return <Text className="text-ink-400">{begins ? ` · Starts ${prettyTime(begins)}` : " · Not marked"}</Text>;
+              if (inAt) return <Text className={st === "LATE" ? "text-amber-700" : "text-emerald-700"}>{`${st === "LATE" ? "Late" : "In"} ${inAt}${pin(day?.inVia, day?.inAcc)} · Out ${outAt ? `${outAt}${pin(day?.outVia, day?.outAcc)}` : "–"}`}</Text>;
+              if (!locked && !isMarked(p, shiftId)) {
+                const begins = notBegun ? group.startTime : "";
+                return <Text className="text-ink-400">{begins ? `Starts ${prettyTime(begins)}` : "Not marked"}</Text>;
               }
               return null;
             })();
@@ -6612,8 +6668,8 @@ export function StaffBoard() {
                   </View>
                   <Text className="text-xs text-ink-500" numberOfLines={1}>
                     {p.kind === "teacher" ? "Teacher" : p.teaches ? `${p.role} · Teaches` : p.role}
-                    {timesLine}
                   </Text>
+                  {timesLine ? <Text className="text-xs" numberOfLines={2}>{timesLine}</Text> : null}
                   {leaveAsked.has(p.id) ? (
                     <View className="mt-1 flex-row items-center gap-1 self-start rounded-full bg-amber-50 px-2 py-0.5">
                       <Ionicons name="airplane" size={10} color="#b45309" />
@@ -6642,13 +6698,13 @@ export function StaffBoard() {
                   </View>
                   <Text className="text-xs text-ink-500" numberOfLines={2}>
                     {p.kind === "teacher" ? "Teacher" : p.teaches ? `${p.role} · Teaches` : p.role}
-                    {timesLine}
+                    {timesLine ? <> · {timesLine}</> : null}
                   </Text>
                 </View>
               </View>
             );
             return (
-              <View key={`${p.kind}:${p.id}`}>
+              <View key={`${group.id}|${p.kind}:${p.id}`}>
               {index === 0 && showShiftHeads ? (
                 <View className="flex-row items-center justify-between gap-3 border-t border-ink-100 bg-ink-50 px-4 py-2">
                   <Text className="min-w-0 flex-1 text-[13px] font-semibold text-ink-900" numberOfLines={1}>
@@ -6656,7 +6712,10 @@ export function StaffBoard() {
                     <Text className="font-normal text-ink-500">{` · ${group.time}`}</Text>
                   </Text>
                   <Text className="text-[12px] text-ink-600">
-                    {`${group.members.filter((m) => isMarked(m) && ["PRESENT", "LATE"].includes(arrivalOf(m))).length} of ${group.members.length} in`}
+                    {`${group.members.filter((m) => {
+                      const id = shiftsOn(m.shifts, date).length > 1 ? group.shiftId : "";
+                      return isMarked(m, id) && ["PRESENT", "LATE", "HALF_DAY"].includes(statusOf(m, id).toUpperCase());
+                    }).length} of ${group.members.length} in`}
                   </Text>
                 </View>
               ) : null}

@@ -28,8 +28,8 @@ import { ensureStaffRecord, leaveBundleFor } from "./leave";
 import { gradePolicyFrom, marksVisible, effectiveExamPlan, parseExamPlan, timetableVisible, ymd, addDays } from "./exams";
 import { parentMaySeeExamResult } from "./exam-marks";
 import { teacherClassTestChoices } from "./exam-evaluators";
-import { parsePayrollRules, personKey, shiftOn } from "./payroll";
-import { loadShiftSpans } from "./staff-shifts";
+import { parsePayrollRules, parseShiftMarks, personKey, settleShiftDay, shiftsOn, type ShiftMark } from "./payroll";
+import { loadShiftSpans, savedShiftMarks } from "./staff-shifts";
 import { loadStaffAttendanceSetup } from "./staff-attendance-setup";
 import { collapseStaffDaysByDate, parseOutLog, staffAttendanceInMark, staffDayWindow, staffDayYmd } from "./staff-day";
 import { feeLineTotal, invoiceBalance, parseFeeCatalogState, parseFeeLines, reportCardFeeHoldFromConfig } from "./fees";
@@ -216,13 +216,15 @@ function mapPersonStaffDays(
     inVia?: string;
     outVia?: string;
     outLogJson?: string;
+    shiftMarksJson?: string;
     geoJson?: string;
   }[],
   kind: "teacher" | "staff",
   id: string
 ) {
   const rows = days.filter((d) => (kind === "teacher" ? d.teacherId === id : d.staffId === id));
-  return [...collapseStaffDaysByDate(rows).entries()].map(([date, d]) => ({
+  const today = staffDayYmd(new Date());
+  return [...collapseStaffDaysByDate(rows).entries()].map(([date, d]) => settleShiftDay({
     date,
     status: d.status,
     remark: d.remark || "",
@@ -233,10 +235,11 @@ function mapPersonStaffDays(
     inVia: d.inVia || "",
     outVia: d.outVia || "",
     outLog: parseOutLog(d.outLogJson),
+    ...(d.shiftMarksJson ? { shiftMarks: parseShiftMarks(d.shiftMarksJson) } : {}),
     // GPS accuracy of a check in / out by location (metres), so the office can see a rough one.
     inAcc: geoAccuracy(d.geoJson, "in"),
     outAcc: geoAccuracy(d.geoJson, "out"),
-  }));
+  }, date < today));
 }
 
 function geoAccuracy(raw: string | null | undefined, side: "in" | "out") {
@@ -328,6 +331,11 @@ async function staffAttendanceSelf(user: AccessUser) {
     ? await prisma.staffDay.findMany({ where: { teacherId: id, date: { gte: from, lte: to } } })
     : await prisma.staffDay.findMany({ where: { staffId: id, date: { gte: from, lte: to } } });
   const todayRow = rows.filter((row) => staffDayYmd(row.date) === stamp).find((row) => row.inAt) || rows.find((row) => staffDayYmd(row.date) === stamp) || null;
+  const parts = shiftsOn((await loadShiftSpans([personKey(kind, id)])).get(personKey(kind, id)), stamp);
+  // Two shifts: the phone shows the shift they are in (or came from last), not the first one of the day.
+  const marks: ShiftMark[] = parts.length > 1 ? savedShiftMarks(parts, todayRow) : [];
+  const latest = [...marks].reverse().find((m) => m.inAt);
+  const shift = (latest && parts.find((p) => p.shiftId === latest.shiftId)) || parts[0];
   return {
     kind,
     id,
@@ -337,12 +345,13 @@ async function staffAttendanceSelf(user: AccessUser) {
       date: stamp,
       marked: staffAttendanceInMark(todayRow),
       status: todayRow?.status || "",
-      inAt: todayRow?.inAt || "",
+      inAt: latest?.inAt || todayRow?.inAt || "",
       outAt: todayRow?.outAt || "",
       outLog: parseOutLog(todayRow?.outLogJson),
+      ...(marks.length ? { shiftMarks: marks } : {}),
     },
     attendanceSetup: await loadStaffAttendanceSetup(),
-    shift: shiftOn((await loadShiftSpans([personKey(kind, id)])).get(personKey(kind, id)), stamp),
+    shift: shift ?? null,
   };
 }
 

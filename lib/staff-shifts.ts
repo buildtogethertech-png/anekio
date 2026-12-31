@@ -5,7 +5,21 @@
  */
 import { AttendanceStatus } from "@prisma/client";
 import { can, type AccessUser } from "./permissions";
-import { classifyFromIn, normalizeHHmm, parsePayrollRules, personKey, timingOn, type PayrollRules, type ShiftSpan } from "./payroll";
+import {
+  classifyFromIn,
+  dayOfShifts,
+  normalizeHHmm,
+  parsePayrollRules,
+  parseShiftMarks,
+  personKey,
+  shiftMarksFor,
+  shiftsOn,
+  timingOn,
+  type PayrollRules,
+  type ShiftMark,
+  type ShiftPart,
+  type ShiftSpan,
+} from "./payroll";
 import { prisma } from "./prisma";
 import { staffDayWindow, staffDayYmd } from "./staff-day";
 
@@ -16,34 +30,38 @@ function needShifts(user: AccessUser) {
   if (!can(user, "school.edit") && !can(user, "staff.edit")) throw new Error("No access.");
 }
 
-type AssignmentRow = {
-  personKey: string;
-  shiftId: string | null;
-  effectiveFrom: string;
-  startTime: string;
-  endTime: string;
-  graceMinutes: number;
-  shift: { name: string } | null;
-};
+type StoredPart = Omit<ShiftPart, "name">;
 
-const spanOf = (row: AssignmentRow): ShiftSpan => ({
-  from: row.effectiveFrom,
-  shiftId: row.shiftId || "",
-  name: row.shift?.name || "",
-  startTime: row.startTime,
-  endTime: row.endTime,
-  graceMinutes: row.graceMinutes,
-});
+function parseMore(raw: string): StoredPart[] {
+  try {
+    const list = JSON.parse(raw || "[]");
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
 
 /** personKey → every shift they have had, oldest first. */
 export async function loadShiftSpans(keys?: string[]) {
-  const rows = await prisma.staffShiftAssignment.findMany({
-    where: keys ? { personKey: { in: keys } } : {},
-    include: { shift: { select: { name: true } } },
-    orderBy: { effectiveFrom: "asc" },
-  });
+  const [rows, shifts] = await Promise.all([
+    prisma.staffShiftAssignment.findMany({ where: keys ? { personKey: { in: keys } } : {}, orderBy: { effectiveFrom: "asc" } }),
+    prisma.staffShift.findMany({ select: { id: true, name: true } }),
+  ]);
+  const names = new Map(shifts.map((s) => [s.id, s.name]));
   const out = new Map<string, ShiftSpan[]>();
-  for (const row of rows) out.set(row.personKey, [...(out.get(row.personKey) || []), spanOf(row)]);
+  for (const row of rows) {
+    const more = parseMore(row.moreJson).map((p) => ({ ...p, name: names.get(p.shiftId) || "" }));
+    const span: ShiftSpan = {
+      from: row.effectiveFrom,
+      shiftId: row.shiftId || "",
+      name: names.get(row.shiftId || "") || "",
+      startTime: row.startTime,
+      endTime: row.endTime,
+      graceMinutes: row.graceMinutes,
+      ...(more.length ? { more } : {}),
+    };
+    out.set(row.personKey, [...(out.get(row.personKey) || []), span]);
+  }
   return out;
 }
 
@@ -61,6 +79,29 @@ export function rulesOn(rules: PayrollRules, spans: Map<string, ShiftSpan[]>, pe
   return { ...rules, startTime, endTime, graceMinutes };
 }
 
+type SavedDay = {
+  status: AttendanceStatus;
+  computedStatus: AttendanceStatus | null;
+  inAt: string;
+  outAt: string;
+  shiftMarksJson: string;
+} | null;
+
+/** Someone in the office set this day's result by hand (or it is a half-day leave): marks must not overwrite it. */
+const setByHand = (row: SavedDay) =>
+  Boolean(row && (row.computedStatus ? row.status !== row.computedStatus : row.status === AttendanceStatus.HALF_DAY));
+
+export function savedShiftMarks(parts: ShiftPart[], row: SavedDay) {
+  return shiftMarksFor(parts, row && { ...row, shiftMarks: parseShiftMarks(row.shiftMarksJson) });
+}
+
+/** What a two-shift day saves: each shift's mark, and the one result pay uses. */
+export function shiftDayData(marks: ShiftMark[], row: SavedDay) {
+  const day = dayOfShifts(marks) ?? { status: "ABSENT" as const, inAt: "", outAt: "", startTimeUsed: "" };
+  const computedStatus = day.status as AttendanceStatus;
+  return { ...day, status: row && setByHand(row) ? row.status : computedStatus, computedStatus, shiftMarksJson: JSON.stringify(marks) };
+}
+
 /** Today's marks follow the new time. A mark the office corrected by hand, half days and leave stay as they are. */
 async function recheckToday(keys: string[]) {
   const today = staffDayYmd(new Date());
@@ -72,7 +113,6 @@ async function recheckToday(keys: string[]) {
   const rows = await prisma.staffDay.findMany({
     where: {
       date: { gte: from, lte: to },
-      inAt: { not: "" },
       OR: [
         { teacherId: { in: people.filter((p) => p.kind === "teacher").map((p) => p.id) } },
         { staffId: { in: people.filter((p) => p.kind === "staff").map((p) => p.id) } },
@@ -80,8 +120,15 @@ async function recheckToday(keys: string[]) {
     },
   });
   for (const row of rows) {
-    if (staffDayYmd(row.date) !== today || !row.computedStatus || row.status !== row.computedStatus) continue;
+    if (staffDayYmd(row.date) !== today || row.status === AttendanceStatus.LEAVE) continue;
     const person: Person = row.teacherId ? { kind: "teacher", id: row.teacherId } : { kind: "staff", id: row.staffId! };
+    const parts = shiftsOn(spans.get(personKey(person.kind, person.id)), today);
+    if (parts.length > 1) {
+      if (row.inAt || row.shiftMarksJson) await prisma.staffDay.update({ where: { id: row.id }, data: shiftDayData(savedShiftMarks(parts, row), row) });
+      continue;
+    }
+    if (row.shiftMarksJson) await prisma.staffDay.update({ where: { id: row.id }, data: { shiftMarksJson: "" } });
+    if (!row.inAt || !row.computedStatus || row.status !== row.computedStatus) continue;
     const own = rulesOn(rules, spans, person, today);
     const hit = classifyFromIn(row.inAt, own.startTime, own.graceMinutes);
     if (!hit) continue;
@@ -92,20 +139,69 @@ async function recheckToday(keys: string[]) {
 
 type Times = { startTime: string; endTime: string; graceMinutes: number };
 
-/** From `from` on these people are in the shift (null = back to school time). Replaces anything planned later. */
-async function putInShift(keys: string[], shift: ({ id: string } & Times) | null, from: string) {
+const overlaps = (a: Times, b: Times) => a.startTime < b.endTime && b.startTime < a.endTime;
+
+/**
+ * Change people's shifts from `from` on, keeping every move already planned after it.
+ * `change` gets the shifts of one stretch and returns the new ones; empty = school time.
+ */
+async function changeShifts(keys: string[], from: string, change: (parts: ShiftPart[], key: string, stamp: string) => ShiftPart[]) {
   if (!keys.length) return;
-  await prisma.staffShiftAssignment.deleteMany({ where: { personKey: { in: keys }, effectiveFrom: { gte: from } } });
-  await prisma.staffShiftAssignment.createMany({
-    data: keys.map((key) => ({
-      personKey: key,
-      shiftId: shift?.id ?? null,
-      effectiveFrom: from,
-      startTime: shift?.startTime ?? "",
-      endTime: shift?.endTime ?? "",
-      graceMinutes: shift?.graceMinutes ?? 0,
-    })),
+  const spans = await loadShiftSpans(keys);
+  const data = keys.flatMap((key) => {
+    const list = spans.get(key) ?? [];
+    const stamps = [from, ...list.map((s) => s.from).filter((stamp) => stamp > from)];
+    return stamps.map((stamp) => {
+      const [first, ...more] = change(shiftsOn(list, stamp), key, stamp)
+        .map(({ shiftId, startTime, endTime, graceMinutes }) => ({ shiftId, startTime, endTime, graceMinutes }))
+        .sort((a, b) => a.startTime.localeCompare(b.startTime));
+      return {
+        personKey: key,
+        effectiveFrom: stamp,
+        shiftId: first?.shiftId || null,
+        startTime: first?.startTime ?? "",
+        endTime: first?.endTime ?? "",
+        graceMinutes: first?.graceMinutes ?? 0,
+        moreJson: more.length ? JSON.stringify(more) : "",
+      };
+    });
   });
+  await prisma.$transaction([
+    prisma.staffShiftAssignment.deleteMany({ where: { personKey: { in: keys }, effectiveFrom: { gte: from } } }),
+    prisma.staffShiftAssignment.createMany({ data }),
+  ]);
+}
+
+/** Everyone in a shift today or in a move planned for later. */
+async function peopleInShift(shiftId: string, today: string) {
+  const inToday: string[] = [];
+  const all: string[] = [];
+  for (const [key, list] of await loadShiftSpans()) {
+    const now = shiftsOn(list, today).some((p) => p.shiftId === shiftId);
+    if (now) inToday.push(key);
+    if (now || list.some((s) => s.from > today && shiftsOn(list, s.from).some((p) => p.shiftId === shiftId))) all.push(key);
+  }
+  return { inToday, all };
+}
+
+async function nameOf(key: string) {
+  const id = key.slice(key.indexOf(":") + 1);
+  const name = key.startsWith("teacher:")
+    ? (await prisma.teacher.findUnique({ where: { id }, select: { user: { select: { name: true } } } }))?.user.name
+    : (await prisma.staffMember.findUnique({ where: { id }, select: { name: true } }))?.name;
+  return name || "Someone";
+}
+
+/** Stop before saving when a person would have to be in two shifts at the same time. */
+async function refuseOverlap(keys: string[], from: string, shiftId: string, times: Times, fix: (who: string, other: string) => string) {
+  const spans = await loadShiftSpans(keys);
+  for (const key of keys) {
+    const list = spans.get(key) ?? [];
+    for (const stamp of [from, ...list.map((s) => s.from).filter((s) => s > from)]) {
+      const clash = shiftsOn(list, stamp).find((p) => p.shiftId !== shiftId && overlaps(p, times));
+      if (clash) throw new Error(fix(await nameOf(key), clash.name || "another shift"));
+    }
+  }
 }
 
 export async function saveStaffShiftCore(
@@ -131,25 +227,27 @@ export async function saveStaffShiftCore(
   }
   const before = live.find((s) => s.id === input.id);
   if (!before) throw new Error("That shift was removed.");
+  const moved = before.startTime !== startTime || before.endTime !== endTime || before.graceMinutes !== graceMinutes;
+  const today = staffDayYmd(new Date());
+  const members = moved ? await peopleInShift(before.id, today) : { inToday: [], all: [] };
+  await refuseOverlap(members.all, today, before.id, times, (who, other) => `${who} is also in ${other}, and these times overlap it.`);
   await prisma.staffShift.update({ where: { id: before.id }, data: { name, ...times } });
-  if (before.startTime !== startTime || before.endTime !== endTime || before.graceMinutes !== graceMinutes) {
-    // New times count from today: people in it now get a fresh row, planned moves into it just take the new times.
-    const today = staffDayYmd(new Date());
-    await prisma.staffShiftAssignment.updateMany({ where: { shiftId: before.id, effectiveFrom: { gte: today } }, data: times });
-    const spans = await loadShiftSpans();
-    const members = [...spans].filter(([, list]) => list.filter((s) => s.from <= today).pop()?.shiftId === before.id);
-    const stale = members.filter(([, list]) => list.filter((s) => s.from <= today).pop()!.from < today).map(([key]) => key);
-    if (stale.length) {
-      await prisma.staffShiftAssignment.createMany({
-        data: stale.map((key) => ({ personKey: key, shiftId: before.id, effectiveFrom: today, ...times })),
-      });
-    }
-    await recheckToday(members.map(([key]) => key));
+  if (moved) {
+    // New times count from today; past days keep the times they were worked with.
+    await changeShifts(members.all, today, (parts) => parts.map((p) => (p.shiftId === before.id ? { ...p, ...times } : p)));
+    await recheckToday(members.inToday);
   }
   return { id: before.id };
 }
 
-export async function assignStaffShiftCore(user: AccessUser, input: { shiftId?: string | null; people?: Person[]; from?: string }) {
+/**
+ * Put people in a shift from a date. `keep` adds it to the shifts they already have; otherwise it replaces them.
+ * `leave` takes them out of that one shift only. No shiftId and no `leave` = back to school time.
+ */
+export async function assignStaffShiftCore(
+  user: AccessUser,
+  input: { shiftId?: string | null; people?: Person[]; from?: string; keep?: boolean; leave?: string }
+) {
   needShifts(user);
   const today = staffDayYmd(new Date());
   const from = String(input.from || today).slice(0, 10);
@@ -170,25 +268,30 @@ export async function assignStaffShiftCore(user: AccessUser, input: { shiftId?: 
     if (!shift) throw new Error("That shift was removed.");
   }
   const keys = [...teacherIds.map((id) => personKey("teacher", id)), ...staffIds.map((id) => personKey("staff", id))];
-  await putInShift(keys, shift, from);
+  if (input.leave) {
+    await changeShifts(keys, from, (parts) => parts.filter((p) => p.shiftId !== input.leave));
+  } else if (shift && input.keep) {
+    const part: ShiftPart = { ...shift, shiftId: shift.id };
+    await refuseOverlap(keys, from, shift.id, shift, (who, other) => `${who} is in ${other}, which overlaps ${part.name}. Choose "Move here" instead.`);
+    await changeShifts(keys, from, (parts) => [...parts.filter((p) => p.shiftId !== part.shiftId), part]);
+  } else {
+    // A plain move also replaces anything planned later.
+    await prisma.staffShiftAssignment.deleteMany({ where: { personKey: { in: keys }, effectiveFrom: { gt: from } } });
+    await changeShifts(keys, from, () => (shift ? [{ ...shift, shiftId: shift.id }] : []));
+  }
   if (from === today) await recheckToday(keys);
   return { count: keys.length };
 }
 
-/** Everyone in it goes back to school time from today; their past days keep the shift they worked. */
+/** Everyone in it leaves it from today (their other shift stays, else school time); past days keep the shift they worked. */
 export async function removeStaffShiftCore(user: AccessUser, input: { id?: string }) {
   needShifts(user);
   const shift = (await listStaffShifts()).find((s) => s.id === input.id);
   if (!shift) throw new Error("That shift was already removed.");
   const today = staffDayYmd(new Date());
-  await prisma.staffShiftAssignment.deleteMany({ where: { shiftId: shift.id, effectiveFrom: { gt: today } } });
-  const spans = await loadShiftSpans();
-  const members = [...spans].filter(([, list]) => list.filter((s) => s.from <= today).pop()?.shiftId === shift.id).map(([key]) => key);
-  if (members.length) {
-    await prisma.staffShiftAssignment.deleteMany({ where: { personKey: { in: members }, effectiveFrom: today } });
-    await prisma.staffShiftAssignment.createMany({ data: members.map((key) => ({ personKey: key, shiftId: null, effectiveFrom: today })) });
-    await recheckToday(members);
-  }
+  const members = await peopleInShift(shift.id, today);
+  await changeShifts(members.all, today, (parts) => parts.filter((p) => p.shiftId !== shift.id));
+  await recheckToday(members.inToday);
   await prisma.staffShift.update({ where: { id: shift.id }, data: { archivedAt: new Date() } });
-  return { moved: members.length };
+  return { moved: members.inToday.length };
 }

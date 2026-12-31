@@ -1,4 +1,4 @@
-import { parseMinutes } from "../lib/payroll";
+import { parseMinutes, tapShift, type ShiftMark } from "../lib/payroll";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, Dimensions, Linking, Modal as RnModal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -87,6 +87,12 @@ function minutesOf(t: string) {
 }
 
 /** "6h 12m" between in and out (or now). */
+/** Two shifts: it is time for the next one, so the button says Check in, even if they forgot to check out of the first. */
+export function nextShiftDue(today?: { inAt?: string; outAt?: string; shiftMarks?: ShiftMark[] }, now = new Date()) {
+  if (!today?.inAt || !today.shiftMarks?.length) return false;
+  return tapShift(today.shiftMarks, `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`).kind === "in";
+}
+
 function hoursText(inAt: string, until: string) {
   const a = minutesOf(inAt);
   const b = minutesOf(until);
@@ -414,7 +420,7 @@ export function MarkHereSheet({
 }: {
   open: boolean;
   token: string | null;
-  today?: { marked?: boolean; inAt?: string; outAt?: string; outLog?: { at: string }[] };
+  today?: { marked?: boolean; inAt?: string; outAt?: string; outLog?: { at: string }[]; shiftMarks?: ShiftMark[] };
   onClose: () => void;
   onDone: () => void;
 }) {
@@ -436,7 +442,7 @@ export function MarkHereSheet({
   const [consentOpen, setConsentOpen] = useState(false);
   const [checkInAfterAllow, setCheckInAfterAllow] = useState(false);
   const watcher = useRef<FixWatcher | null>(null);
-  const checkedIn = Boolean(today?.marked && today?.inAt);
+  const checkedIn = Boolean(today?.marked && today?.inAt) && !nextShiftDue(today, now);
   const phoneDay = focus?.enabled && focus.day && focus.day.status !== "ended" ? focus.day : null;
   const recordData = record?.data as { staffAttendanceSelf?: { attendanceSetup?: StaffAttendanceSetup }; staffAttendanceSetup?: StaffAttendanceSetup } | undefined;
   const setup = recordData?.staffAttendanceSelf?.attendanceSetup ?? recordData?.staffAttendanceSetup ?? null;
@@ -575,7 +581,7 @@ export function MarkHereSheet({
         icon: "time-outline" as const,
         bg: "bg-ink-100",
         color: "#475569",
-        title: "Not checked in yet",
+        title: today?.inAt ? "Time for your next shift" : "Not checked in yet",
         // Beacon schools: the phone has to hear the beacon, so send them to it, not just "inside school".
         sub: setup?.beacon ? "Go near the school beacon (in the office), then tap Check in." : "Check in once you're inside school.",
       }
@@ -1153,7 +1159,7 @@ export function MarkHereButton({
   onDone,
 }: {
   token: string | null;
-  today?: { marked?: boolean; inAt?: string; outAt?: string; outLog?: { at: string }[] };
+  today?: { marked?: boolean; inAt?: string; outAt?: string; outLog?: { at: string }[]; shiftMarks?: ShiftMark[] };
   tile?: boolean;
   /** Small round button for the phone header (office staff). */
   icon?: boolean;
@@ -1161,7 +1167,8 @@ export function MarkHereButton({
   onDone: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const checkedIn = Boolean(today?.marked && today?.inAt);
+  const minute = useNow(60_000);
+  const checkedIn = Boolean(today?.marked && today?.inAt) && !nextShiftDue(today, minute);
   const focus = useFocusDay();
   const onBreak = focus?.day?.status === "break";
   const phoneDayOn = Boolean(focus?.enabled && focus.day && focus.day.status !== "ended");

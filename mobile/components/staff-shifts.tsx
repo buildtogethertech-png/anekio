@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { ymd } from "../lib/calendar";
 import { act } from "../lib/mutate";
-import { shiftOn, timingOn, type PayrollRules, type ShiftSpan } from "../lib/payroll";
+import { shiftsOn, type PayrollRules, type ShiftSpan } from "../lib/payroll";
 import type { RecordPayload } from "../lib/record";
 import { DateField, TimePicker } from "./date-field";
 import { prettyTime, prettyTimeRange } from "./exam-time-field";
@@ -24,32 +24,43 @@ const dayText = (value: string) => {
 };
 const people = (n: number) => `${n} ${n === 1 ? "person" : "people"}`;
 
-export type ShiftGroup<T> = { id: string; title: string; time: string; startTime: string; members: T[] };
+export type ShiftGroup<T> = { id: string; title: string; time: string; startTime: string; shiftId: string; members: T[] };
 
-/** The day's staff under their shifts, earliest first; people on school time come last. */
+/** The day's staff under their shifts, earliest first; people on school time come last. Someone with two shifts is under both. */
 export function groupByShift<T extends { shifts?: ShiftSpan[] }>(rows: T[], date: string, rules: PayrollRules): ShiftGroup<T>[] {
   const groups = new Map<string, ShiftGroup<T>>();
   for (const row of rows) {
-    const shift = shiftOn(row.shifts, date);
-    const timing = timingOn(row.shifts, date, rules);
-    const id = shift ? `${shift.shiftId || shift.name}:${shift.startTime}` : "";
-    const group = groups.get(id) ?? {
-      id,
-      title: shift ? shift.name || "Shift" : "School time",
-      time: prettyTimeRange(timing.startTime, timing.endTime) || prettyTime(timing.startTime),
-      startTime: timing.startTime,
-      members: [],
-    };
-    group.members.push(row);
-    groups.set(id, group);
+    const parts = shiftsOn(row.shifts, date);
+    for (const shift of parts.length ? parts : [null]) {
+      const timing = shift ?? rules;
+      const id = shift ? `${shift.shiftId || shift.name}:${shift.startTime}` : "";
+      const group = groups.get(id) ?? {
+        id,
+        title: shift ? shift.name || "Shift" : "School time",
+        time: prettyTimeRange(timing.startTime, timing.endTime) || prettyTime(timing.startTime),
+        startTime: timing.startTime,
+        shiftId: shift?.shiftId || "",
+        members: [],
+      };
+      group.members.push(row);
+      groups.set(id, group);
+    }
   }
   return [...groups.values()].sort((a, b) => Number(!a.id) - Number(!b.id) || a.startTime.localeCompare(b.startTime) || a.title.localeCompare(b.title));
 }
 
 /** Their shift has not begun yet today, so an empty mark is "not here yet", not absent. */
-export function shiftNotStarted(person: { shifts?: ShiftSpan[] }, date: string, now = new Date()) {
-  const shift = shiftOn(person.shifts, date);
+export function shiftNotStarted(person: { shifts?: ShiftSpan[] }, date: string, now = new Date(), shiftId?: string) {
+  const parts = shiftsOn(person.shifts, date);
+  const shift = shiftId ? parts.find((p) => p.shiftId === shiftId) : parts[0];
   return Boolean(shift && date === ymd(now) && now.getHours() * 60 + now.getMinutes() < mins(shift.startTime));
+}
+
+/** A shift this long is usually AM picked for PM (2 AM to 4 PM). Returns the start they probably meant. */
+export function likelyPm(startTime: string, endTime: string) {
+  if (mins(endTime) - mins(startTime) <= 12 * 60 || mins(startTime) >= 12 * 60) return "";
+  const pm = `${String(Number(startTime.slice(0, 2)) + 12).padStart(2, "0")}${startTime.slice(2)}`;
+  return pm < endTime ? pm : "";
 }
 
 /** Settings → Staff shifts: make a shift, put staff in it. */
@@ -78,7 +89,15 @@ export function StaffShiftsSettings({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
 
-  const inShift = (id: string) => staff.filter((p) => (shiftOn(p.shifts, today)?.shiftId || "") === id);
+  const [keep, setKeep] = useState(true);
+
+  const inShift = (id: string) =>
+    staff.filter((p) => {
+      const parts = shiftsOn(p.shifts, today);
+      return id ? parts.some((s) => s.shiftId === id) : !parts.length;
+    });
+  /** "Morning + Day" */
+  const shiftNames = (p: Person, date: string) => shiftsOn(p.shifts, date).map((s) => s.name || "Shift").join(" + ");
   /** A move that has been planned but not started yet. */
   const planned = (p: Person) => (p.shifts ?? []).find((s) => s.from > today);
 
@@ -103,6 +122,7 @@ export function StaffShiftsSettings({
     setFrom(today);
     setQuery("");
     setError("");
+    setKeep(true);
     setAdding(shift);
   }
 
@@ -127,16 +147,19 @@ export function StaffShiftsSettings({
       if (isNew) openPeople(next);
     });
 
-  const move = (who: Person[], shiftId: string | null, date: string, message: string) =>
+  const move = (who: Person[], change: { shiftId: string; keep: boolean } | { shiftId: null; leave: string }, date: string, message: string) =>
     run(async () => {
-      await act(token, "assignStaffShift", { shiftId, from: date, people: who.map((p) => ({ kind: p.kind, id: p.id })) });
+      await act(token, "assignStaffShift", { ...change, from: date, people: who.map((p) => ({ kind: p.kind, id: p.id })) });
       setPicked({});
       await onSaved(message);
-      if (shiftId) setAdding(null);
+      if (change.shiftId) setAdding(null);
     });
 
   const chosen = staff.filter((p) => picked[keyOf(p)]);
   const members = adding ? inShift(adding.id) : [];
+  // Someone picked is already in another shift: do both, or move here?
+  const elsewhere = adding ? chosen.filter((p) => shiftsOn(p.shifts, from).some((s) => s.shiftId !== adding.id)) : [];
+  const pm = form && !badTime ? likelyPm(form.startTime, form.endTime) : "";
   const needle = query.trim().toLowerCase();
   const others = adding
     ? staff.filter((p) => !members.includes(p) && (!needle || `${p.name} ${p.role} ${p.employeeId || ""}`.toLowerCase().includes(needle)))
@@ -285,6 +308,16 @@ export function StaffShiftsSettings({
             ) : grace != null ? (
               <Text className="text-[13px] font-medium text-ink-800">{`Late after ${prettyTime(plus(form.startTime, grace))}`}</Text>
             ) : null}
+            {pm ? (
+              <View className="flex-row flex-wrap items-center gap-2 rounded-lg bg-amber-50 px-3 py-2.5">
+                <Text className="min-w-0 flex-1 text-[13px] text-amber-900" style={{ minWidth: 180 }}>
+                  {`This shift is ${Math.floor((mins(form.endTime) - mins(form.startTime)) / 60)} hours long. Did you mean ${prettyTime(pm)}?`}
+                </Text>
+                <Pressable accessibilityRole="button" onPress={() => setForm({ ...form, startTime: pm })} className="h-9 justify-center rounded-lg border border-amber-300 bg-white px-3">
+                  <Text className="text-[13px] font-semibold text-amber-900">{`Use ${prettyTime(pm)}`}</Text>
+                </Pressable>
+              </View>
+            ) : null}
             {form.id ? <Text className="text-[12px] text-ink-500">New times count from today. Past attendance does not change.</Text> : null}
             {errorLine}
           </View>
@@ -303,12 +336,36 @@ export function StaffShiftsSettings({
                 <DateField value={from} min={today} onChange={setFrom} />
               </View>
             </View>
+            {elsewhere.length ? (
+              <View className="gap-1.5" accessibilityRole="radiogroup">
+                <Text className="text-[13px] text-ink-700" numberOfLines={2}>
+                  {elsewhere.length === 1 ? `${elsewhere[0].name} is already in ${shiftNames(elsewhere[0], from)}.` : `${elsewhere.length} of them are already in another shift.`}
+                </Text>
+                <View className="flex-row gap-2">
+                  {([[true, "Do both shifts"], [false, "Move here"]] as const).map(([value, label]) => (
+                    <Pressable
+                      key={label}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: keep === value }}
+                      onPress={() => {
+                        setError("");
+                        setKeep(value);
+                      }}
+                      className={`h-10 flex-1 flex-row items-center justify-center gap-1.5 rounded-lg border ${keep === value ? "border-[#1F45C7] bg-[#EEF3FF]" : "border-ink-200 bg-white"}`}
+                    >
+                      <Ionicons name={keep === value ? "radio-button-on" : "radio-button-off"} size={16} color={keep === value ? "#1F45C7" : "#94a3b8"} />
+                      <Text className={`text-[13px] font-semibold ${keep === value ? "text-[#1F45C7]" : "text-ink-700"}`}>{label}</Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+            ) : null}
             {errorLine}
             <Button
               disabled={busy || !chosen.length}
               onPress={() =>
                 adding &&
-                void move(chosen, adding.id, from, `${people(chosen.length)} added to ${adding.name}${from > today ? ` from ${dayText(from)}` : ""}.`)
+                void move(chosen, { shiftId: adding.id, keep }, from, `${people(chosen.length)} added to ${adding.name}${from > today ? ` from ${dayText(from)}` : ""}.`)
               }
             >
               {busy ? "Saving…" : chosen.length ? `Add ${people(chosen.length)}` : "Choose staff"}
@@ -325,14 +382,19 @@ export function StaffShiftsSettings({
                   <View key={keyOf(p)} className="flex-row items-center gap-3 border-t border-ink-100 py-2.5">
                     <View className="min-w-0 flex-1">
                       <Text className="text-[14px] font-medium text-ink-900" numberOfLines={1}>{p.name}</Text>
-                      <Text className="text-[12px] text-ink-500">{roleOf(p)}</Text>
+                      <Text className="text-[12px] text-ink-500">
+                        {shiftsOn(p.shifts, today).length > 1 ? `${roleOf(p)} · ${shiftNames(p, today)}` : roleOf(p)}
+                      </Text>
                     </View>
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel={`Take ${p.name} out of ${adding.name}`}
                       disabled={busy}
                       hitSlop={6}
-                      onPress={() => void move([p], null, today, `${p.name} is back on school time.`)}
+                      onPress={() => {
+                        const rest = shiftsOn(p.shifts, today).filter((s) => s.shiftId !== adding.id);
+                        void move([p], { shiftId: null, leave: adding.id }, today, rest.length ? `${p.name} is now only in ${rest.map((s) => s.name).join(" + ")}.` : `${p.name} is back on school time.`);
+                      }}
                     >
                       <Text className="text-[13px] font-semibold text-red-700">Take out</Text>
                     </Pressable>
@@ -348,7 +410,7 @@ export function StaffShiftsSettings({
                   const key = keyOf(p);
                   const on = Boolean(picked[key]);
                   const next = planned(p);
-                  const now = shiftOn(p.shifts, today);
+                  const now = shiftNames(p, today);
                   return (
                     <Pressable
                       key={key}
@@ -361,7 +423,7 @@ export function StaffShiftsSettings({
                       <View className="min-w-0 flex-1">
                         <Text className="text-[14px] font-medium text-ink-900" numberOfLines={1}>{p.name}</Text>
                         <Text className="text-[12px] text-ink-500">
-                          {`${roleOf(p)} · ${now ? `Now in ${now.name}` : "No shift"}${next ? ` · ${next.name || "School time"} from ${dayText(next.from)}` : ""}`}
+                          {`${roleOf(p)} · ${now ? `Now in ${now}` : "No shift"}${next ? ` · ${shiftNames(p, next.from) || "School time"} from ${dayText(next.from)}` : ""}`}
                         </Text>
                       </View>
                       <Ionicons name={on ? "checkbox" : "square-outline"} size={22} color={on ? "#1F45C7" : "#94a3b8"} />

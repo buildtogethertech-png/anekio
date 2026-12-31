@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import { Platform } from "react-native";
-import { MarkHereButton, MarkHereSheet, StaffAttendanceSettings } from "../attendance-geo";
+import { MarkHereButton, MarkHereSheet, nextShiftDue, StaffAttendanceSettings } from "../attendance-geo";
 import { QrDockButton } from "../staff-attendance-qr";
 import { act as mutate } from "../../lib/mutate";
 import { phoneLocationProblem, readFix, turnOnPhoneLocation } from "../../lib/attendance-geo";
@@ -458,5 +458,34 @@ describe("Bluetooth beacon", () => {
     expect(await screen.findByText("Checked in at 8:45 AM")).toBeTruthy();
     expect(mockScan).toHaveBeenCalledWith(expect.objectContaining({ secure: true }));
     expect(mockAct).toHaveBeenCalledWith("t", "markStaffAttendanceHere", { beacon: { boot: "a7f2c001", ctr: 12, code: "1a2b3c4d", rssi: -61 } });
+  });
+});
+
+describe("next shift on the phone", () => {
+  const part = (shiftId: string, startTime: string, endTime: string) => ({ shiftId, name: shiftId, startTime, endTime, graceMinutes: 10, status: "" as const, inAt: "", outAt: "" });
+  const day = (outAt: string, second = part("Day", "10:00", "13:00")) => ({
+    marked: true,
+    inAt: "07:30",
+    outAt,
+    shiftMarks: [{ ...part("Morning", "07:30", "08:30"), status: "PRESENT" as const, inAt: "07:30", outAt }, second],
+  });
+  const at = (h: number, m: number) => new Date(2026, 10, 4, h, m);
+
+  it("offers Check in again, also when they forgot to check out", () => {
+    for (const outAt of ["08:31", ""]) {
+      expect([at(8, 40), at(9, 50), at(10, 20)].map((t) => nextShiftDue(day(outAt), t))).toEqual([false, true, true]);
+    }
+  });
+
+  it("stays on Check out when one shift runs straight into the next", () => {
+    expect(nextShiftDue(day("", part("Day", "08:30", "13:00")), at(9, 0))).toBe(false);
+  });
+
+  it("shows Check in on the button", async () => {
+    jest.useFakeTimers({ now: at(9, 50), doNotFake: ["setTimeout", "setInterval", "setImmediate", "nextTick", "queueMicrotask"] });
+    withSetup(SCHOOL);
+    await render(<MarkHereButton token="t" tile today={day("")} onDone={jest.fn()} />);
+    expect(screen.getByLabelText("My check in. Not checked in yet")).toBeTruthy();
+    jest.useRealTimers();
   });
 });
