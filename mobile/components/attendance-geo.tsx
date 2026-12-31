@@ -1,3 +1,4 @@
+import { parseMinutes } from "../lib/payroll";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, AppState, Dimensions, Linking, Modal as RnModal, Platform, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -488,7 +489,8 @@ export function MarkHereSheet({
   const myPeriods =
     data?.kind === "TEACHER" ? teacherPeriodsOn(now, data.timetable as never, (data as { dayChanges?: never }).dayChanges) : [];
   const classesLeft = myPeriods.filter((p) => p.end > nowMin);
-  const closes = data?.kind === "TEACHER" ? closingMinute(data.timetable as never, data.schoolDay?.endsAt) : 0;
+  const ownEnd = parseMinutes(data?.staffAttendanceSelf?.shift?.endTime || "");
+  const closes = data?.kind === "TEACHER" ? ownEnd ?? closingMinute(data.timetable as never, data.schoolDay?.endsAt) : 0;
   const earlyNow = data?.kind === "TEACHER" && nowMin < closes;
 
   const inAt = done?.inAt || today?.inAt || "";

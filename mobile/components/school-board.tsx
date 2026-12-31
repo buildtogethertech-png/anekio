@@ -28,6 +28,7 @@ import { cloneFields, FormBuilderModal } from "./form-builder";
 import { COMMON_ADMISSION_FIELDS, COMMON_ENQUIRY_FIELDS, COMMON_STAFF_FIELDS } from "../lib/common-form-fields";
 import { AdmissionNumberCard } from "./admission-number";
 import { ArchivedClasses, ClassRemoveModal } from "./class-remove";
+import { StaffShiftsSettings } from "./staff-shifts";
 
 /** Mirrors LOCKED_ADMISSION_FIELD_IDS on the server: every enquiry needs these. */
 const LOCKED_ADMISSION_FIELDS = ["studentName", "classWanted", "phone"];
@@ -46,6 +47,7 @@ const TABS = [
   { id: "exams", label: "Exams", hint: "Grade scale and this year's sittings. Every class follows this.", group: "Academics" },
   { id: "leave", label: "Leave", hint: "Leave types, who can apply, notice, and how leave builds up.", group: "HR & Payroll" },
   { id: "payroll", label: "Payroll rules", hint: "Salary day basis, paid offs, sandwich rule, half days, timing and lates.", group: "HR & Payroll" },
+  { id: "shifts", label: "Staff shifts", hint: "Morning, evening, office: each group's own start time.", group: "HR & Payroll" },
   // Teacher phones ships on its own (see lib/features.ts).
   ...(FEATURES.teacherPhones
     ? [{ id: "phones", label: "Teacher phones", hint: "Keep teachers' phones on Anekio during the school day, and when breaks are allowed.", group: "HR & Payroll" } as const]
@@ -216,6 +218,7 @@ const TAB_ICONS: Record<Tab, { icon: keyof typeof Ionicons.glyphMap; tone: strin
   exams: { icon: "clipboard-outline", tone: "#9333ea" },
   leave: { icon: "airplane-outline", tone: "#0284c7" },
   payroll: { icon: "calculator-outline", tone: "#b45309" },
+  shifts: { icon: "time-outline", tone: "#b45309" },
   phones: { icon: "phone-portrait-outline", tone: "#1F45C7" },
   staffAttendance: { icon: "finger-print-outline", tone: "#0f766e" },
   collect: { icon: "wallet-outline", tone: "#059669" },
@@ -2162,7 +2165,7 @@ export function SchoolBoard() {
   const savedWebsite = (s as unknown as { website?: { slug?: string; enabled?: boolean } } | undefined)?.website;
   const slugIsOwn = Boolean(form.websiteSlug && savedWebsite?.slug && form.websiteSlug.trim() === savedWebsite.slug);
   const websiteDirtyHint = Boolean(savedWebsite) && Boolean(savedWebsite?.enabled) !== form.websiteEnabled;
-  const showSave = tab !== "forms" && tab !== "calendar" && tab !== "exams" && tab !== "clock" && tab !== "subjects" && tab !== "sessions" && tab !== "classes" && tab !== "leave" && tab !== "documents" && tab !== "payroll" && tab !== "phones" && tab !== "staffAttendance" && tab !== "whatsapp";
+  const showSave = tab !== "forms" && tab !== "calendar" && tab !== "shifts" && tab !== "exams" && tab !== "clock" && tab !== "subjects" && tab !== "sessions" && tab !== "classes" && tab !== "leave" && tab !== "documents" && tab !== "payroll" && tab !== "phones" && tab !== "staffAttendance" && tab !== "whatsapp";
   const showPreview = false;
 
   function showSchool(next: { tab?: Tab; group?: Door } = {}) {
@@ -2703,6 +2706,22 @@ export function SchoolBoard() {
                   token={token}
                   setup={data?.staffAttendanceSetup ?? { qr: true, location: false, lat: 0, lng: 0, radiusM: 150 }}
                   canEdit={edit}
+                  onSaved={async (message) => {
+                    toast.show(message);
+                    await reload();
+                  }}
+                />
+              </View>
+            ) : null}
+
+            {tab === "shifts" ? (
+              <View>
+                <StaffShiftsSettings
+                  token={token}
+                  shifts={data?.staffShifts ?? []}
+                  staff={data?.staff ?? []}
+                  rules={parsePayrollRules(data?.payrollRules ? JSON.stringify(data.payrollRules) : null)}
+                  canEdit={edit || can(user, "staff.edit")}
                   onSaved={async (message) => {
                     toast.show(message);
                     await reload();

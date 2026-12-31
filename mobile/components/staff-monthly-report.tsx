@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { closedReason, ymd, type SchoolCalendar } from "../lib/calendar";
-import { daysInMonth, liveMarkFromIn, minutesLate, monthTitle, parseMinutes, shiftMonth, type PayrollRules } from "../lib/payroll";
+import { daysInMonth, liveMarkFromIn, minutesLate, monthTitle, parseMinutes, shiftMonth, timingOn, type PayrollRules } from "../lib/payroll";
 import type { RecordPayload } from "../lib/record";
 
 type Person = NonNullable<RecordPayload["staff"]>[number];
@@ -58,15 +58,16 @@ export function monthRows(staff: Person[], month: string, calendar: SchoolCalend
         const inAt = d?.inAt || "";
         if (inAt) row.timed += 1;
         const arrived = inAt ? parseMinutes(inAt) : null;
-        const start = parseMinutes(d?.startTimeUsed || rules.startTime);
+        const own = timingOn(person.shifts, date, rules);
+        const start = parseMinutes(d?.startTimeUsed || own.startTime);
         if (arrived != null && start != null && arrived >= start - 120 && arrived <= start + MAX_LATE_MIN) {
           row.inSum += arrived;
           row.inCount += 1;
         }
-        const late = status === "LATE" || String(d?.computedStatus || "").toUpperCase() === "LATE" || (inAt && liveMarkFromIn(status, inAt, rules.startTime, rules.graceMinutes) === "LATE");
+        const late = status === "LATE" || String(d?.computedStatus || "").toUpperCase() === "LATE" || (inAt && liveMarkFromIn(status, inAt, own.startTime, own.graceMinutes) === "LATE");
         if (late) {
           row.late += 1;
-          const min = inAt ? minutesLate(inAt, d?.startTimeUsed || rules.startTime) : 0;
+          const min = inAt ? minutesLate(inAt, d?.startTimeUsed || own.startTime) : 0;
           if (min > 0 && min <= MAX_LATE_MIN) row.lateMin += min;
           else row.lateUntimed += 1;
         }

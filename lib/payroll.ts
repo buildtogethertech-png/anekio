@@ -325,6 +325,22 @@ export function normalizeHHmm(value: string) {
   return `${String(hour).padStart(2, "0")}:${String(minute).padStart(2, "0")}`;
 }
 
+/** One stretch of a person's shift history. Empty shiftId = no shift (school time). */
+export type ShiftSpan = { from: string; shiftId: string; name: string; startTime: string; endTime: string; graceMinutes: number };
+
+/** The shift a person is in on a day (YYYY-MM-DD), or null when they follow school time. */
+export function shiftOn(spans: ShiftSpan[] | undefined, date: string): ShiftSpan | null {
+  let hit: ShiftSpan | null = null;
+  for (const span of spans ?? []) if (span.from <= date && (!hit || span.from >= hit.from)) hit = span;
+  return hit?.startTime ? hit : null;
+}
+
+/** Start, end and grace that decide Late for a person on a day: their shift, else the school's. */
+export function timingOn(spans: ShiftSpan[] | undefined, date: string, rules: Pick<PayrollRules, "startTime" | "endTime" | "graceMinutes">) {
+  const own = shiftOn(spans, date) ?? rules;
+  return { startTime: own.startTime, endTime: own.endTime, graceMinutes: own.graceMinutes };
+}
+
 export function minutesLate(inAt: string, startTimeUsed: string) {
   const arrived = parseMinutes(inAt);
   const start = parseMinutes(startTimeUsed);

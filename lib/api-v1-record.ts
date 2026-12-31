@@ -28,7 +28,8 @@ import { ensureStaffRecord, leaveBundleFor } from "./leave";
 import { gradePolicyFrom, marksVisible, effectiveExamPlan, parseExamPlan, timetableVisible, ymd, addDays } from "./exams";
 import { parentMaySeeExamResult } from "./exam-marks";
 import { teacherClassTestChoices } from "./exam-evaluators";
-import { parsePayrollRules } from "./payroll";
+import { parsePayrollRules, personKey, shiftOn } from "./payroll";
+import { loadShiftSpans } from "./staff-shifts";
 import { loadStaffAttendanceSetup } from "./staff-attendance-setup";
 import { collapseStaffDaysByDate, parseOutLog, staffAttendanceInMark, staffDayWindow, staffDayYmd } from "./staff-day";
 import { feeLineTotal, invoiceBalance, parseFeeCatalogState, parseFeeLines, reportCardFeeHoldFromConfig } from "./fees";
@@ -341,6 +342,7 @@ async function staffAttendanceSelf(user: AccessUser) {
       outLog: parseOutLog(todayRow?.outLogJson),
     },
     attendanceSetup: await loadStaffAttendanceSetup(),
+    shift: shiftOn((await loadShiftSpans([personKey(kind, id)])).get(personKey(kind, id)), stamp),
   };
 }
 
@@ -1486,6 +1488,7 @@ async function officePayload(user: AccessUser) {
           today: today ? today.status : "",
           days: mapPersonStaffDays(staff.days, "teacher", t.id),
           leaveDays: staffLeaveDays(staff.leave, "teacher", t.id),
+          shifts: staff.shiftSpans.get(personKey("teacher", t.id)) ?? [],
           salary: seeSalary ? salaryForMonth(t.salaryRevisions, monthOf(), t.monthlySalary) : undefined,
           salaryHistory: seeSalary ? salaryHistoryOf(t) : undefined,
           department: staffDepartment("teacher"),
@@ -1516,6 +1519,7 @@ async function officePayload(user: AccessUser) {
           today: today ? today.status : "",
           days: mapPersonStaffDays(staff.days, "staff", s.id),
           leaveDays: staffLeaveDays(staff.leave, "staff", s.id),
+          shifts: staff.shiftSpans.get(personKey("staff", s.id)) ?? [],
           salary: seeSalary ? salaryForMonth(s.salaryRevisions, monthOf(), s.monthlySalary) : undefined,
           salaryHistory: seeSalary ? salaryHistoryOf(s) : undefined,
           department: staffDepartment("staff", s.role?.portal),
@@ -1525,6 +1529,7 @@ async function officePayload(user: AccessUser) {
         };
       }),
     ],
+    staffShifts: staff.shifts,
     payrollRules: parsePayrollRules(config?.payrollJson),
     staffPayroll: (seeSalary ? staff.payrollRuns : []).map((row) => ({
       personKey: row.personKey,

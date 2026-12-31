@@ -2,7 +2,7 @@ import { createElement, useEffect, useMemo, useRef, useState } from "react";
 import { Platform, Pressable, ScrollView, Text, View, useWindowDimensions } from "react-native";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { closedReason, weekdayOfYmd, ymd, type SchoolCalendar } from "../lib/calendar";
-import { classifyFromIn, daysInMonth, liveMarkFromIn, monthTitle, normalizeHHmm, shiftMonth, type PayrollRules } from "../lib/payroll";
+import { classifyFromIn, daysInMonth, liveMarkFromIn, monthTitle, normalizeHHmm, shiftMonth, timingOn, type PayrollRules } from "../lib/payroll";
 import type { RecordPayload } from "../lib/record";
 import { act } from "../lib/mutate";
 import { Button, Field, Input, Modal, Toast, useToast } from "./ui";
@@ -38,7 +38,7 @@ function dateKey(value?: string) {
   return year && month && day ? `${year}-${month}-${day}` : raw.slice(0, 10);
 }
 
-function cellFor(day: DayRow | undefined, future: boolean, off: string, rules: PayrollRules, overlayInAt?: string) {
+function cellFor(day: DayRow | undefined, future: boolean, off: string, rules: Pick<PayrollRules, "startTime" | "graceMinutes">, overlayInAt?: string) {
   if (off) return { text: "Off", tone: "off" as const };
   if (future) return { text: "—", tone: "muted" as const };
   const inAt = overlayInAt || day?.inAt || "";
@@ -241,7 +241,7 @@ export function StaffTimesheet({
               const day = byDate.get(date);
               const key = `${person.kind}:${person.id}`;
               const overlayInAt = date === overlayDate && overlayTimes && key in overlayTimes ? overlayTimes[key] : undefined;
-              const hit = cellFor(day, date > today, off, rules, overlayInAt);
+              const hit = cellFor(day, date > today, off, timingOn(person.shifts, date, rules), overlayInAt);
               const canOpen = canEdit && date === today && !off;
               return (
                 <Pressable
@@ -275,7 +275,8 @@ export function StaffTimesheet({
 
   const prev = shiftMonth(month, -1);
   const next = shiftMonth(month, 1);
-  const preview = edit ? classifyFromIn(normalizeHHmm(edit.inAt.replace(".", ":")) || edit.inAt, rules.startTime, rules.graceMinutes) : null;
+  const editTiming = timingOn(edit?.person.shifts, today, rules);
+  const preview = edit ? classifyFromIn(normalizeHHmm(edit.inAt.replace(".", ":")) || edit.inAt, editTiming.startTime, editTiming.graceMinutes) : null;
 
   return (
     <View className="min-h-0 flex-1" style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
@@ -375,7 +376,7 @@ export function StaffTimesheet({
           </Field>
           {preview ? (
             <Text className={`text-sm font-semibold ${preview.status === "LATE" ? "text-amber-800" : "text-emerald-700"}`}>
-              {preview.status === "LATE" ? `Late · ${preview.minutesLate} min after ${rules.startTime}` : "Present"}
+              {preview.status === "LATE" ? `Late · ${preview.minutesLate} min after ${editTiming.startTime}` : "Present"}
             </Text>
           ) : (
             <Text className="text-sm text-ink-500">Empty In marks them absent today.</Text>

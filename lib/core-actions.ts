@@ -29,7 +29,8 @@ import { normalizeMobile, requireMobile } from "./phone";
 import { prisma } from "./prisma";
 import { roleIdBySlug, slugFromName } from "./roles";
 import { closedReason, paperDates, parseHolidayText, snapToSchoolDay, type PaperCadence } from "./calendar";
-import { classifyFromIn, normalizeHHmm, parsePayrollRules, personKey, type PayrollRules } from "./payroll";
+import { classifyFromIn, normalizeHHmm, parsePayrollRules, personKey, shiftOn, type PayrollRules } from "./payroll";
+import { loadShiftSpans, rulesOn } from "./staff-shifts";
 import { hasLiveSalaryPayments } from "./salary-payments";
 import { loadSchoolCalendar } from "./leave";
 import { cleanActivity } from "./timetable-activity";
@@ -1597,6 +1598,7 @@ export async function markStaffAttendanceCore(
   }
   const config = await prisma.schoolConfig.findUnique({ where: { id: "school" } });
   const rules = parsePayrollRules(config?.payrollJson);
+  const spans = await loadShiftSpans(input.rows.map((row) => personKey(row.kind, row.id)));
   const written: { kind: "teacher" | "staff"; id: string; date: string; status: AttendanceStatus; inAt: string }[] = [];
   for (const row of input.rows) {
     if (row.clear) {
@@ -1623,7 +1625,7 @@ export async function markStaffAttendanceCore(
         if (!String(row.outAt || "").trim()) outAt = existing.outAt;
       }
     }
-    const next = classifyStaffDay(row.status, inAt, outAt, rules);
+    const next = classifyStaffDay(row.status, inAt, outAt, rulesOn(rules, spans, row, stamp));
     // A changed out time from the office is one more out of the day.
     const outLogJson = !next.outAt
       ? ""
@@ -1760,7 +1762,8 @@ async function stampStaffInOut(
     return { person: who, date: stamp, status: existing.status, inAt: existing.inAt, outAt: inAt, checkedOut: true };
   }
   const preservedInAt = earliestStaffInAt(existing?.inAt, inAt) || inAt;
-  const next = classifyStaffDay("PRESENT", preservedInAt, "", rules);
+  const spans = await loadShiftSpans([personKey(person.kind, person.id)]);
+  const next = classifyStaffDay("PRESENT", preservedInAt, "", rulesOn(rules, spans, person, stamp));
   await writeStaffDayOnStamp(person.kind, person.id, stamp, {
     status: next.status,
     markedById: markerId,
@@ -4943,8 +4946,12 @@ export async function saveSchoolPayrollRulesCore(
   let updated = 0;
   try {
     const days = await prisma.staffDay.findMany({ where: { inAt: { not: "" } } });
+    const spans = await loadShiftSpans();
     for (const row of days) {
       if (row.status === AttendanceStatus.LEAVE) continue;
+      // Days worked in a shift follow the shift's time, not the school's.
+      const key = row.teacherId ? personKey("teacher", row.teacherId) : personKey("staff", row.staffId || "");
+      if (shiftOn(spans.get(key), staffDayYmd(row.date))) continue;
       const hit = classifyFromIn(row.inAt, next.startTime, next.graceMinutes);
       if (!hit) continue;
       await prisma.staffDay.update({

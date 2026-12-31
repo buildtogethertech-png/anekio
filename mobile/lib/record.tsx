@@ -1,3 +1,4 @@
+import type { ShiftSpan } from "./payroll";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { StaffAttendanceSetup } from "./attendance-geo";
 import { api } from "./api";
@@ -697,6 +698,8 @@ export type RecordPayload = {
       outAcc?: number | null;
     }[];
     leaveDays?: { date: string; reason: string; paid: boolean; typeName: string }[];
+    /** Shifts they have been in, oldest first (empty = school time). */
+    shifts?: ShiftSpan[];
     salary?: number;
     /** Every salary they have had, oldest first (only for people who can see salaries). */
     salaryHistory?: { amount: number; effectiveFrom: string; reason: string; at: string }[];
@@ -717,7 +720,11 @@ export type RecordPayload = {
     today?: { date: string; marked: boolean; status?: string; inAt?: string; outAt?: string; outLog?: { at: string; via: string }[] };
     /** How the school takes staff attendance (QR, location). */
     attendanceSetup?: StaffAttendanceSetup;
+    /** Their shift today, or null on school time. */
+    shift?: ShiftSpan | null;
   } | null;
+  /** Settings → Staff shifts. */
+  staffShifts?: { id: string; name: string; startTime: string; endTime: string; graceMinutes: number }[];
   /** Settings → Staff attendance. */
   staffAttendanceSetup?: StaffAttendanceSetup;
   payrollRules?: {

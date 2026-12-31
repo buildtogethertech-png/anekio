@@ -1,3 +1,4 @@
+import { assignStaffShiftCore, removeStaffShiftCore, saveStaffShiftCore } from "./staff-shifts";
 import type { AccessUser } from "./permissions";
 import { resultShareLinkForUser } from "./marksheet-html";
 import { adminSetPasswordCore } from "./admin-password";
@@ -443,6 +444,12 @@ export async function runAct(
     case "saveLeavePolicy":
       await saveLeavePolicyCore(user, body as never);
       break;
+    case "saveStaffShift":
+      return { ok: true, ...(await saveStaffShiftCore(user, body as never)) };
+    case "assignStaffShift":
+      return { ok: true, ...(await assignStaffShiftCore(user, body as never)) };
+    case "removeStaffShift":
+      return { ok: true, ...(await removeStaffShiftCore(user, body as never)) };
     case "saveSchoolPayrollRules":
     case "saveLateTiming":
     case "savePayrollRules":

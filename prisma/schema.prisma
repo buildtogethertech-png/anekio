@@ -1430,6 +1430,42 @@ model ClassAttendanceCover {
 
 /// Teachers' school-day phone log (Settings → HR & Payroll → Teacher phones): day start, breaks with
 /// their reason, back to focus, guard turned off, day end. Sent by the teacher's Android app.
+/// A named working time for staff (Morning 07:00–13:00). Staff without one follow the school's payroll start time.
+model StaffShift {
+  id           String                 @id @default(cuid())
+  orgId        String?
+  name         String
+  startTime    String
+  endTime      String
+  graceMinutes Int                    @default(10)
+  archivedAt   DateTime?
+  createdAt    DateTime               @default(now())
+  updatedAt    DateTime               @updatedAt
+  assignments  StaffShiftAssignment[]
+
+  @@index([orgId])
+}
+
+/// Which shift a person is in from a date (YYYY-MM-DD). Null shiftId = back to school time.
+/// Keeps the times it was made with, so changing the shift never rewrites past attendance.
+model StaffShiftAssignment {
+  id            String      @id @default(cuid())
+  orgId         String?
+  /// "teacher:<id>" or "staff:<id>", same as payroll.
+  personKey     String
+  shiftId       String?
+  shift         StaffShift? @relation(fields: [shiftId], references: [id], onDelete: SetNull)
+  effectiveFrom String
+  startTime     String      @default("")
+  endTime       String      @default("")
+  graceMinutes  Int         @default(0)
+  createdAt     DateTime    @default(now())
+
+  @@unique([personKey, effectiveFrom])
+  @@index([orgId])
+  @@index([shiftId])
+}
+
 model StaffPhoneEvent {
   id        String   @id @default(cuid())
   orgId     String?

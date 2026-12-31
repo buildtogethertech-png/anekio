@@ -1013,7 +1013,9 @@ export async function getStaffRoster(date = startOfDay()) {
   const teachingStaffIds = new Set(teaching.map((t) => t.staffMemberId as string));
   /** staffId → classes they are class teacher of (via their teaching profile), in class order. */
   const teachingClassesByStaff = new Map(teaching.map((t) => [t.staffMemberId as string, classIdsFromLinks(t.classes)]));
-  return { teachers, staff, days, leave, payrollRuns, audits, salaryPayments, date, teachingStaffIds, teachingClassesByStaff };
+  const { listStaffShifts, loadShiftSpans } = await import("./staff-shifts");
+  const [shifts, shiftSpans] = await Promise.all([listStaffShifts(), loadShiftSpans()]);
+  return { teachers, staff, days, leave, payrollRuns, audits, salaryPayments, date, teachingStaffIds, teachingClassesByStaff, shifts, shiftSpans };
 }
 
 export async function getDeskPulse() {

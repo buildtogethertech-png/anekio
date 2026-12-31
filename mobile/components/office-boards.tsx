@@ -1,3 +1,6 @@
+import { prettyTime } from "./exam-time-field";
+import { groupByShift, shiftNotStarted } from "./staff-shifts";
+import { shiftOn, timingOn } from "../lib/payroll";
 import { AdmissionNoField, type AdmissionNoDraft } from "./admission-number";
 import { createElement, useMemo, useState, useEffect, useRef } from "react";
 import { SetPasswordModal } from "./set-password-modal";
@@ -5770,7 +5773,13 @@ export function StaffBoard() {
       return;
     }
     try {
-      const rows = staff.map((p) => {
+      // Someone whose shift has not begun and who has no mark is not absent yet: leave them for later.
+      const due = staff.filter((p) => isMarked(p) || statusOf(p) === "LEAVE" || !shiftNotStarted(p, date));
+      if (!due.length) {
+        toast.show("No shift has started yet.");
+        return;
+      }
+      const rows = due.map((p) => {
         const status = statusOf(p).toUpperCase();
         const hit = dayOn(p.days, date);
         const seenInAt = hit?.inAt || "";
@@ -5922,6 +5931,9 @@ export function StaffBoard() {
       (!dirKind || (dirKind === "teacher" ? p.kind === "teacher" : p.kind !== "teacher")) &&
       matchesFilter(p)
   );
+  // Schools that use shifts see the day under each shift; everyone else keeps one plain list.
+  const showShiftHeads = staff.some((p) => shiftOn(p.shifts, date));
+  const shiftGroups = groupByShift(shown, date, payrollRules);
   // Teachers / Staff chips (only when the school has both).
   const kindChips =
     staff.some((p) => p.kind === "teacher") && staff.some((p) => p.kind !== "teacher") ? (
@@ -6134,6 +6146,12 @@ export function StaffBoard() {
           {deskLabels ? <Text className="text-[14px] font-medium text-ink-800">Payroll rules</Text> : null}
         </Pressable>
       ) : null}
+      {canHours ? (
+        <Pressable accessibilityRole="button" accessibilityLabel="Staff shifts" {...({ title: "Staff shifts" } as object)} onPress={() => router.push("/school?tab=shifts" as never)} className={deskBtn}>
+          <Ionicons name="time-outline" size={17} color="#334155" />
+          {deskLabels ? <Text className="text-[14px] font-medium text-ink-800">Shifts</Text> : null}
+        </Pressable>
+      ) : null}
       {canManage ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Import employees" {...({ title: "Import employees" } as object)} onPress={() => setBulkOpen(true)} className={deskBtn}>
           <Ionicons name="cloud-upload-outline" size={17} color="#334155" />
@@ -6159,6 +6177,7 @@ export function StaffBoard() {
                     {(
                       [
                         canHours ? ["Payroll rules", "Late timing, salary basis, leave rules", "options-outline", () => router.push("/school?tab=payroll" as never)] : null,
+                        canHours ? ["Staff shifts", "Morning, evening, office: who comes when", "time-outline", () => router.push("/school?tab=shifts" as never)] : null,
                         canManage ? ["Import employees", "Add many from an Excel or CSV sheet", "cloud-upload-outline", () => setTimeout(() => setBulkOpen(true), 250)] : null,
                       ].filter(Boolean) as [string, string, keyof typeof Ionicons.glyphMap, () => void][]
                     ).map(([label, hint, icon, go]) => (
@@ -6510,8 +6529,10 @@ export function StaffBoard() {
             <Empty title="No match" body={staffFilter ? "Nobody in this group. Tap the chip again to show everyone." : "Clear search to see the full register."} />
           </View>
         ) : (
-          shown.map((p) => {
-            const st = statusOf(p).toUpperCase();
+          shiftGroups.flatMap((group) => group.members.map((p, index) => {
+            const own = statusOf(p).toUpperCase();
+            // Shift not begun and no mark yet: show nothing instead of a red A.
+            const st = own === "ABSENT" && !isMarked(p) && shiftNotStarted(p, date) ? "" : own;
             const overlay = locked ? undefined : st || undefined;
             const onLeave = new Set((p.leaveDays ?? []).map((d) => dayKey(d.date)));
             const joined = String(p.joinedOn || "").slice(0, 10);
@@ -6549,7 +6570,10 @@ export function StaffBoard() {
               const pin = (via?: string, acc?: number | null) =>
                 via !== "location" ? "" : acc != null && acc > GEO_MAX_ACCURACY_M ? ` 📍 rough ±${acc} m` : " 📍";
               if (inAt) return <Text className={st === "LATE" ? "text-amber-700" : "text-emerald-700"}>{` · ${st === "LATE" ? "Late, in" : "In"} ${inAt}${pin(day?.inVia, day?.inAcc)}${outAt ? ` · Out ${outAt}${pin(day?.outVia, day?.outAcc)}` : ""}`}</Text>;
-              if (!locked && !isMarked(p)) return <Text className="text-ink-400"> · Not marked</Text>;
+              if (!locked && !isMarked(p)) {
+                const begins = shiftNotStarted(p, date) ? timingOn(p.shifts, date, payrollRules).startTime : "";
+                return <Text className="text-ink-400">{begins ? ` · Starts ${prettyTime(begins)}` : " · Not marked"}</Text>;
+              }
               return null;
             })();
             const who = phone ? (
@@ -6624,7 +6648,19 @@ export function StaffBoard() {
               </View>
             );
             return (
-              <View key={`${p.kind}:${p.id}`} className="border-t border-ink-100 px-4 py-3">
+              <View key={`${p.kind}:${p.id}`}>
+              {index === 0 && showShiftHeads ? (
+                <View className="flex-row items-center justify-between gap-3 border-t border-ink-100 bg-ink-50 px-4 py-2">
+                  <Text className="min-w-0 flex-1 text-[13px] font-semibold text-ink-900" numberOfLines={1}>
+                    {group.title}
+                    <Text className="font-normal text-ink-500">{` · ${group.time}`}</Text>
+                  </Text>
+                  <Text className="text-[12px] text-ink-600">
+                    {`${group.members.filter((m) => isMarked(m) && ["PRESENT", "LATE"].includes(arrivalOf(m))).length} of ${group.members.length} in`}
+                  </Text>
+                </View>
+              ) : null}
+              <View className="border-t border-ink-100 px-4 py-3">
                 {phone ? (
                   <View className="flex-row items-center justify-between gap-3">
                     {who}
@@ -6638,8 +6674,9 @@ export function StaffBoard() {
                   </View>
                 )}
               </View>
+              </View>
             );
-          })
+          }))
         )}
       </ScrollView>
       {canMark ? (
